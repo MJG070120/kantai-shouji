@@ -3,6 +3,11 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
+  "homepage": "https://mjg070120.github.io/kantai-shouji/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/MJG070120/kantai-shouji.git"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
