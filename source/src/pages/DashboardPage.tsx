@@ -27,6 +27,7 @@ import {
   formatDateShort,
 } from '../lib/utils';
 import { incompleteReasons } from '../lib/domain';
+import { awayTeamDisplayName, homeTeamDisplayName } from '../lib/teams';
 import { getBackupReminder } from '../lib/reminder';
 import {
   Alert,
@@ -515,8 +516,7 @@ export function DashboardPage() {
                           <div className="min-w-0 flex-1">
                             <p className="truncate text-sm font-medium text-ink">
                               {formatDateShort(match.date)} ·{' '}
-                              {state.teams.find((team) => team.id === match.homeTeamId)?.name || '主队'} vs{' '}
-                              {state.teams.find((team) => team.id === match.awayTeamId)?.name || '客队'}
+                              {homeTeamDisplayName(state, match)} vs {awayTeamDisplayName(state, match)}
                             </p>
                             <p className="mt-1 text-[11px] text-muted">缺少：{reasons.join('、')}</p>
                           </div>

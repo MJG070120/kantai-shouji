@@ -38,6 +38,7 @@ import {
   validateMatchForm,
   type FormErrors,
 } from '../lib/validation';
+import { resolveExistingTeam } from '../lib/teams';
 import { processImage } from '../lib/photos';
 import { putPhotoBlobs } from '../lib/db';
 import { Alert, FieldError, Spinner, Stars } from './ui';
@@ -109,6 +110,7 @@ function TeamField({
   error,
   listId,
   placeholder,
+  hint,
 }: {
   label: string;
   value: string;
@@ -116,6 +118,7 @@ function TeamField({
   error?: string;
   listId: string;
   placeholder: string;
+  hint?: ReactNode;
 }) {
   return (
     <label className="block">
@@ -130,6 +133,7 @@ function TeamField({
         onChange={(event) => onChange(event.target.value)}
       />
       <FieldError>{error}</FieldError>
+      {hint ? <p className="mt-1.5 text-[11px] leading-5 text-forest">{hint}</p> : null}
     </label>
   );
 }
@@ -170,6 +174,20 @@ export function MatchForm({ existing }: { existing?: Match }) {
   const fieldErrorCount = Object.keys(errors).length;
   const homeDisplay = values.homeTeamName.trim() || '主队';
   const awayDisplay = values.awayTeamName.trim() || '客队';
+  const homeResolved = values.homeTeamName.trim()
+    ? resolveExistingTeam(state, values.homeTeamName)
+    : undefined;
+  const awayResolved = values.awayTeamName.trim()
+    ? resolveExistingTeam(state, values.awayTeamName)
+    : undefined;
+  const homeAliasHint =
+    homeResolved?.matchedBy === 'alias'
+      ? `已识别为「${homeResolved.team.name}」的曾用名，统计时归入该球队。`
+      : undefined;
+  const awayAliasHint =
+    awayResolved?.matchedBy === 'alias'
+      ? `已识别为「${awayResolved.team.name}」的曾用名，统计时归入该球队。`
+      : undefined;
   const currencyOptions = CURRENCY_OPTIONS.some((item) => item.code === values.currency.toUpperCase())
     ? CURRENCY_OPTIONS
     : [{ code: values.currency.toUpperCase(), label: values.currency.toUpperCase() }, ...CURRENCY_OPTIONS];
@@ -242,7 +260,7 @@ export function MatchForm({ existing }: { existing?: Match }) {
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setFormError(null);
-    const validation = validateMatchForm(values);
+    const validation = validateMatchForm(values, state);
     setErrors(validation);
     setAttempted(true);
     if (Object.keys(validation).length > 0) {
@@ -273,9 +291,16 @@ export function MatchForm({ existing }: { existing?: Match }) {
   return (
     <form ref={formRef} onSubmit={handleSubmit} noValidate className="space-y-5">
       <datalist id="team-options">
-        {state.teams.map((team) => (
-          <option key={team.id} value={team.name} />
-        ))}
+        {state.teams.flatMap((team) => [
+          <option key={`team-${team.id}`} value={team.name} />,
+          ...state.teamAliases
+            .filter((alias) => alias.teamId === team.id)
+            .map((alias) => (
+              <option key={alias.id} value={alias.alias}>
+                {team.name} 的曾用名
+              </option>
+            )),
+        ])}
       </datalist>
       <datalist id="competition-options">
         {state.competitions.map((competition) => (
@@ -395,6 +420,7 @@ export function MatchForm({ existing }: { existing?: Match }) {
             error={errors.homeTeamName}
             listId="team-options"
             placeholder="输入或选择球队"
+            hint={homeAliasHint}
           />
           <TeamField
             label="客队 *"
@@ -403,7 +429,11 @@ export function MatchForm({ existing }: { existing?: Match }) {
             error={errors.awayTeamName}
             listId="team-options"
             placeholder="输入或选择球队"
+            hint={awayAliasHint}
           />
+          <p className="text-[11px] leading-5 text-muted sm:col-span-2">
+            同一支球队不同年份使用过不同名称？可在「设置 → 球队名称」中合并球队或添加曾用名；录入时直接输入曾用名，也会归入该球队。
+          </p>
           <fieldset className="sm:col-span-2">
             <legend className="field-label">我支持的球队</legend>
             <div className="flex flex-wrap items-center gap-2">

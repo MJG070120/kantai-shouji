@@ -7,9 +7,9 @@ import {
   getVenue,
   matchResult,
   scoreComplete,
-  teamName,
   venueLocation,
 } from '../lib/domain';
+import { awayTeamDisplayName, homeTeamDisplayName } from '../lib/teams';
 import { ResultBadge } from './ui';
 import { cn, parseDateOnly } from '../lib/utils';
 
@@ -29,8 +29,8 @@ export function MatchRow({
   const year = date.getFullYear();
   const venue = getVenue(state, match.venueId);
   const result = matchResult(match);
-  const homeName = teamName(state, match.homeTeamId);
-  const awayName = teamName(state, match.awayTeamId);
+  const homeName = homeTeamDisplayName(state, match);
+  const awayName = awayTeamDisplayName(state, match);
   const hasScore = scoreComplete(match);
   const metaParts: string[] = [];
   if (showCompetition) metaParts.push(competitionName(state, match.competitionId));

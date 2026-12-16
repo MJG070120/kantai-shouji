@@ -112,6 +112,49 @@ describe('filterMatches', () => {
     expect(activeFilterCount({ ...EMPTY_FILTERS, q: ' 江湾 ', year: '2025', incomplete: true })).toBe(3);
     expect(activeFilterCount(EMPTY_FILTERS)).toBe(0);
   });
+
+  it('searches historical and alias names while a team filter uses the canonical team', () => {
+    const historicalState = makeState({
+      teamAliases: [
+        {
+          id: 'alias-north-old',
+          teamId: ids.north,
+          alias: '北岸旧称',
+          createdAt: '2024-01-02T00:00:00.000Z',
+        },
+      ],
+      matches: [
+        makeMatch({
+          id: 'hist',
+          date: '2025-01-01',
+          homeTeamId: ids.north,
+          awayTeamId: ids.pine,
+          homeTeamName: '北岸旧称',
+          awayTeamName: '松林竞技',
+        }),
+        makeMatch({
+          id: 'current',
+          date: '2025-02-01',
+          homeTeamId: ids.north,
+          awayTeamId: ids.west,
+          homeTeamName: '北岸联',
+          awayTeamName: '西城联',
+        }),
+      ],
+    });
+    const hist = historicalState.matches[0];
+    expect(searchMatch(historicalState, hist, '北岸旧称')).toBe(true);
+    expect(searchMatch(historicalState, hist, '北岸联')).toBe(true);
+    expect(
+      filterMatches(historicalState, { ...EMPTY_FILTERS, q: '北岸旧称' }).map((match) => match.id),
+    ).toEqual(['current', 'hist']);
+    expect(
+      filterMatches(historicalState, { ...EMPTY_FILTERS, q: '北岸联' }).map((match) => match.id),
+    ).toEqual(['current', 'hist']);
+    expect(
+      filterMatches(historicalState, { ...EMPTY_FILTERS, teamId: ids.north }).map((match) => match.id),
+    ).toEqual(['current', 'hist']);
+  });
 });
 
 describe('filterOptionData', () => {

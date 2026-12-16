@@ -10,6 +10,7 @@ import type {
   MatchEvent,
   PhotoMeta,
   Team,
+  TeamAlias,
   Venue,
 } from '../types';
 import {
@@ -25,7 +26,6 @@ import { DEFAULT_SETTINGS } from './defaults';
 import {
   attendanceType,
   getCompetition,
-  getTeam,
   getVenue,
   matchResult,
   scoreComplete,
@@ -45,6 +45,12 @@ import {
   nowIso,
 } from './utils';
 import { validateEvent } from './validation';
+import {
+  awayTeamDisplayName,
+  backfillTeamNameSnapshots,
+  homeTeamDisplayName,
+  supportedTeamDisplayName,
+} from './teams';
 
 const MAX_IMPORT_ERRORS = 40;
 
@@ -205,6 +211,9 @@ export function validateBackupObject(raw: unknown): BackupValidationResult {
   if (!Array.isArray(data.competitions)) pushError('data.competitions：应为数组');
   if (!Array.isArray(data.venues)) pushError('data.venues：应为数组');
   if (!Array.isArray(data.matches)) pushError('data.matches：应为数组');
+  if (data.teamAliases !== undefined && !Array.isArray(data.teamAliases)) {
+    pushError('data.teamAliases：应为数组');
+  }
   if (!Array.isArray(raw.photoFiles)) pushError('photoFiles：应为数组');
   if (errors.length > 0) {
     return { bundle: null, errors, warnings, counts: null };
@@ -229,6 +238,58 @@ export function validateBackupObject(raw: unknown): BackupValidationResult {
     }
     if (isNonEmptyString(item.id) && isNonEmptyString(item.name) && isIsoLike(item.createdAt)) {
       teams.push({ id: item.id, name: item.name, createdAt: item.createdAt });
+    }
+  }
+
+  const teamAliases: TeamAlias[] = [];
+  const teamAliasIds = new Set<string>();
+  const teamAliasKeys = new Set<string>();
+  const canonicalTeamNameKeys = new Set(teams.map((team) => normalizeName(team.name)));
+  if (Array.isArray(data.teamAliases)) {
+    for (const [index, item] of (data.teamAliases as unknown[]).entries()) {
+      const path = `data.teamAliases[${index}]`;
+      if (!isRecord(item)) {
+        pushError(`${path}：应为对象`);
+        continue;
+      }
+      if (!isNonEmptyString(item.id)) pushError(`${path}.id：应为非空字符串`);
+      if (!isNonEmptyString(item.teamId) || !teamIds.has(item.teamId)) {
+        pushError(`${path}.teamId：球队不存在`);
+      }
+      if (!isNonEmptyString(item.alias) || item.alias.length > 100) {
+        pushError(`${path}.alias：应为 1–100 字的曾用名`);
+      }
+      if (!isIsoLike(item.createdAt)) pushError(`${path}.createdAt：应为日期时间`);
+      if (isNonEmptyString(item.id)) {
+        if (teamAliasIds.has(item.id)) pushError(`${path}.id：曾用名 ID 重复`);
+        teamAliasIds.add(item.id);
+      }
+      if (isNonEmptyString(item.alias)) {
+        const key = normalizeName(item.alias);
+        if (!key) pushError(`${path}.alias：曾用名不能为空`);
+        else if (canonicalTeamNameKeys.has(key)) {
+          pushError(`${path}.alias：曾用名不能与任何球队的当前名称相同`);
+        } else if (teamAliasKeys.has(key)) {
+          pushError(`${path}.alias：曾用名重复`);
+        } else {
+          teamAliasKeys.add(key);
+        }
+      }
+      if (
+        isNonEmptyString(item.id) &&
+        isNonEmptyString(item.teamId) &&
+        teamIds.has(item.teamId) &&
+        isNonEmptyString(item.alias) &&
+        item.alias.length <= 100 &&
+        isIsoLike(item.createdAt)
+      ) {
+        teamAliases.push({
+          id: item.id,
+          teamId: item.teamId,
+          alias: item.alias.trim(),
+          createdAt: item.createdAt,
+        });
+      }
     }
   }
 
@@ -343,6 +404,16 @@ export function validateBackupObject(raw: unknown): BackupValidationResult {
       pushError(`${path}.awayTeamId：客队不存在`);
     }
     if (item.homeTeamId === item.awayTeamId) pushError(`${path}：主队与客队不能相同`);
+    const homeTeamNameRaw = readOptionalString(item, 'homeTeamName', path, errors);
+    const awayTeamNameRaw = readOptionalString(item, 'awayTeamName', path, errors);
+    if (homeTeamNameRaw !== undefined && homeTeamNameRaw.length > 100) {
+      pushError(`${path}.homeTeamName：不能超过 100 个字`);
+    }
+    if (awayTeamNameRaw !== undefined && awayTeamNameRaw.length > 100) {
+      pushError(`${path}.awayTeamName：不能超过 100 个字`);
+    }
+    const homeTeamName = homeTeamNameRaw?.trim() || undefined;
+    const awayTeamName = awayTeamNameRaw?.trim() || undefined;
     const competitionId = readOptionalString(item, 'competitionId', path, errors);
     if (competitionId && !competitionIds.has(competitionId)) {
       pushError(`${path}.competitionId：赛事不存在`);
@@ -532,6 +603,8 @@ export function validateBackupObject(raw: unknown): BackupValidationResult {
         ...(round ? { round } : {}),
         homeTeamId: item.homeTeamId,
         awayTeamId: item.awayTeamId,
+        ...(homeTeamName ? { homeTeamName } : {}),
+        ...(awayTeamName ? { awayTeamName } : {}),
         ...(homeScore !== undefined ? { homeScore } : {}),
         ...(awayScore !== undefined ? { awayScore } : {}),
         ...(homeHalfScore !== undefined ? { homeHalfScore } : {}),
@@ -562,6 +635,25 @@ export function validateBackupObject(raw: unknown): BackupValidationResult {
     }
   }
 
+  for (const [index, alias] of teamAliases.entries()) {
+    const key = normalizeName(alias.alias);
+    if (!key) continue;
+    const conflict = matches.some(
+      (match) =>
+        (match.homeTeamId !== alias.teamId &&
+          match.homeTeamName &&
+          normalizeName(match.homeTeamName) === key) ||
+        (match.awayTeamId !== alias.teamId &&
+          match.awayTeamName &&
+          normalizeName(match.awayTeamName) === key),
+    );
+    if (conflict) {
+      pushError(
+        `data.teamAliases[${index}].alias：这个曾用名同时出现在另一支球队的比赛历史队名中，请使用合并球队功能或修正数据`,
+      );
+    }
+  }
+
   for (const photoId of photoFiles.keys()) {
     if (!referencedPhotoIds.has(photoId)) warnings.push(`photoFiles 中有未被使用的照片数据：${photoId}`);
   }
@@ -576,6 +668,7 @@ export function validateBackupObject(raw: unknown): BackupValidationResult {
     exportedAt: typeof raw.exportedAt === 'string' ? raw.exportedAt : now,
     data: {
       teams,
+      teamAliases,
       competitions,
       venues,
       matches,
@@ -641,6 +734,7 @@ export async function buildBackupBundle(state: AppState): Promise<{
     exportedAt: nowIso(),
     data: {
       teams: state.teams,
+      teamAliases: state.teamAliases,
       competitions: state.competitions,
       venues: state.venues,
       matches,
@@ -695,6 +789,17 @@ function planEntityMerge(current: AppState, incoming: BackupBundle): EntityMerge
       if (byId) warnings.push(`球队 ID 冲突，已按名称合并：${byName.name}`);
       teamIdMap.set(team.id, byName.id);
       continue;
+    }
+    const byAlias = current.teamAliases.find(
+      (alias) => normalizeName(alias.alias) === normalizeName(team.name),
+    );
+    if (byAlias) {
+      const aliasOwner = teams.find((item) => item.id === byAlias.teamId);
+      if (aliasOwner) {
+        teamIdMap.set(team.id, aliasOwner.id);
+        warnings.push(`球队「${team.name}」命中本机曾用名，已归入「${aliasOwner.name}」`);
+        continue;
+      }
     }
     if (byId) {
       const replacementId = newId();
@@ -811,14 +916,40 @@ export function mergeBackup(current: AppState, incoming: BackupBundle): MergeOut
     addedMatches += 1;
   }
 
+  const canonicalTeamNameKeys = new Set(plan.teams.map((team) => normalizeName(team.name)));
+  const teamAliases: TeamAlias[] = [...current.teamAliases];
+  const aliasIds = new Set(teamAliases.map((alias) => alias.id));
+  const seenAliasKeys = new Set(teamAliases.map((alias) => normalizeName(alias.alias)));
+  for (const alias of incoming.data.teamAliases ?? []) {
+    const teamId = plan.teamIdMap.get(alias.teamId) || alias.teamId;
+    if (!plan.teams.some((team) => team.id === teamId)) continue;
+    const key = normalizeName(alias.alias);
+    if (!key || canonicalTeamNameKeys.has(key) || seenAliasKeys.has(key)) continue;
+    const id = aliasIds.has(alias.id) ? newId() : alias.id;
+    teamAliases.push({ ...alias, id, teamId, alias: alias.alias.trim() });
+    aliasIds.add(id);
+    seenAliasKeys.add(key);
+  }
+  // 新导入的球队名称如果与本机某个旧曾用名同名，避免曾用名与当前队名冲突。
+  const finalAliasKeys = new Set<string>();
+  const safeAliases = teamAliases.filter((alias) => {
+    const key = normalizeName(alias.alias);
+    if (!key || canonicalTeamNameKeys.has(key) || finalAliasKeys.has(key)) return false;
+    finalAliasKeys.add(key);
+    return true;
+  });
+
   return {
-    state: pruneOrphanEntities({
-      ...current,
-      teams: plan.teams,
-      competitions: plan.competitions,
-      venues: plan.venues,
-      matches,
-    }),
+    state: backfillTeamNameSnapshots(
+      pruneOrphanEntities({
+        ...current,
+        teams: plan.teams,
+        teamAliases: safeAliases,
+        competitions: plan.competitions,
+        venues: plan.venues,
+        matches,
+      }),
+    ),
     addedMatches,
     skippedMatches,
     warnings,
@@ -826,14 +957,17 @@ export function mergeBackup(current: AppState, incoming: BackupBundle): MergeOut
 }
 
 export function replaceFromBackup(incoming: BackupBundle): AppState {
-  return pruneOrphanEntities({
-    schemaVersion: 1,
-    teams: incoming.data.teams,
-    competitions: incoming.data.competitions,
-    venues: incoming.data.venues,
-    matches: incoming.data.matches,
-    settings: { ...DEFAULT_SETTINGS, ...incoming.data.settings },
-  });
+  return backfillTeamNameSnapshots(
+    pruneOrphanEntities({
+      schemaVersion: 1,
+      teams: incoming.data.teams,
+      teamAliases: incoming.data.teamAliases ?? [],
+      competitions: incoming.data.competitions,
+      venues: incoming.data.venues,
+      matches: incoming.data.matches,
+      settings: { ...DEFAULT_SETTINGS, ...incoming.data.settings },
+    }),
+  );
 }
 
 function csvCell(value: unknown): string {
@@ -843,8 +977,8 @@ function csvCell(value: unknown): string {
 }
 
 function eventSummary(state: AppState, match: Match): string {
-  const home = getTeam(state, match.homeTeamId)?.name || '主队';
-  const away = getTeam(state, match.awayTeamId)?.name || '客队';
+  const home = homeTeamDisplayName(state, match) || '主队';
+  const away = awayTeamDisplayName(state, match) || '客队';
   return sortEvents(match.events)
     .map((event) => {
       const side = event.side === 'home' ? home : away;
@@ -895,11 +1029,11 @@ export function buildCsv(state: AppState): string {
     '更新时间',
   ];
   const rows = [...state.matches].sort(sortMatchesDescending).map((match) => {
-    const home = getTeam(state, match.homeTeamId);
-    const away = getTeam(state, match.awayTeamId);
     const competition = getCompetition(state, match.competitionId);
     const venue = getVenue(state, match.venueId);
-    const supported = getTeam(state, match.supportedTeamId);
+    const homeName = homeTeamDisplayName(state, match);
+    const awayName = awayTeamDisplayName(state, match);
+    const supportedName = supportedTeamDisplayName(state, match);
     const result = matchResult(match);
     const attendance = attendanceType(match);
     return [
@@ -909,8 +1043,8 @@ export function buildCsv(state: AppState): string {
       competition?.name || '',
       match.season || '',
       match.round || '',
-      home?.name || '',
-      away?.name || '',
+      homeName,
+      awayName,
       scoreComplete(match) ? `${match.homeScore}-${match.awayScore}` : '',
       match.homeHalfScore !== undefined && match.awayHalfScore !== undefined
         ? `${match.homeHalfScore}-${match.awayHalfScore}`
@@ -920,7 +1054,7 @@ export function buildCsv(state: AppState): string {
       match.homePenaltyScore !== undefined && match.awayPenaltyScore !== undefined
         ? `${match.homePenaltyScore}-${match.awayPenaltyScore}`
         : '',
-      supported?.name || '',
+      supportedName || '',
       ATTENDANCE_LABELS[attendance],
       result ? RESULT_LABELS[result] : '',
       venue?.name || '',

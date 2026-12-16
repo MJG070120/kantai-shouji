@@ -17,9 +17,13 @@ import {
   halfScoreComplete,
   matchResult,
   scoreComplete,
-  teamName,
   venueLocation,
 } from '../lib/domain';
+import {
+  awayTeamDisplayName,
+  homeTeamDisplayName,
+  supportedTeamDisplayName,
+} from '../lib/teams';
 import { ATTENDANCE_LABELS } from '../lib/constants';
 import { formatDateShort } from '../lib/utils';
 import { ResultBadge } from './ui';
@@ -27,12 +31,17 @@ import { TeamMonogram } from './TeamMonogram';
 
 export function MatchCard({ match }: { match: Match }) {
   const { state } = useAppStore();
-  const homeName = teamName(state, match.homeTeamId);
-  const awayName = teamName(state, match.awayTeamId);
   const home = getTeam(state, match.homeTeamId);
   const away = getTeam(state, match.awayTeamId);
+  const homeName = homeTeamDisplayName(state, match);
+  const awayName = awayTeamDisplayName(state, match);
+  const homeCanonical = home?.name || '主队';
+  const awayCanonical = away?.name || '客队';
+  const homeHistorical = homeCanonical !== homeName;
+  const awayHistorical = awayCanonical !== awayName;
   const venue = getVenue(state, match.venueId);
   const supported = getTeam(state, match.supportedTeamId);
+  const supportedName = supportedTeamDisplayName(state, match);
   const result = matchResult(match);
   const attendance = attendanceType(match);
   const hasScore = scoreComplete(match);
@@ -61,9 +70,14 @@ export function MatchCard({ match }: { match: Match }) {
 
         <div className="mt-6 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-3">
           <div className="flex min-w-0 flex-col items-center text-center">
-            <TeamMonogram name={home?.name || '主队'} />
+            <TeamMonogram name={homeCanonical} />
             <p className="mt-2.5 text-[13px] font-semibold leading-5 text-ink sm:text-sm">{homeName}</p>
             <p className="mt-0.5 text-[10px] tracking-wider text-muted">主队</p>
+            {homeHistorical ? (
+              <p className="mt-0.5 max-w-full truncate text-[9px] leading-4 text-amber" title="统计时归入的球队">
+                统计归属 · {homeCanonical}
+              </p>
+            ) : null}
           </div>
           <div className="flex min-w-[76px] flex-col items-center pt-2">
             {hasScore ? (
@@ -98,9 +112,14 @@ export function MatchCard({ match }: { match: Match }) {
             </span>
           </div>
           <div className="flex min-w-0 flex-col items-center text-center">
-            <TeamMonogram name={away?.name || '客队'} />
+            <TeamMonogram name={awayCanonical} />
             <p className="mt-2.5 text-[13px] font-semibold leading-5 text-ink sm:text-sm">{awayName}</p>
             <p className="mt-0.5 text-[10px] tracking-wider text-muted">客队</p>
+            {awayHistorical ? (
+              <p className="mt-0.5 max-w-full truncate text-[9px] leading-4 text-amber" title="统计时归入的球队">
+                统计归属 · {awayCanonical}
+              </p>
+            ) : null}
           </div>
         </div>
 
@@ -131,10 +150,10 @@ export function MatchCard({ match }: { match: Match }) {
               {match.photos.length} 张照片
             </span>
           ) : null}
-          {supported ? (
+          {supported && supportedName ? (
             <span className="ml-auto inline-flex items-center gap-1.5 font-medium text-brick">
               <Heart size={12} className="fill-brick/10" aria-hidden />
-              我支持 {supported.name}
+              我支持 {supportedName}
             </span>
           ) : null}
         </div>

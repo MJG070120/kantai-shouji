@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { emptyFormValues, validateEvent, validateMatchForm } from './validation';
-import { makeEvent } from '../test/fixtures';
+import { ids, makeEvent, makeState } from '../test/fixtures';
 import {
   centsToInput,
   formatMoney,
@@ -130,6 +130,23 @@ describe('validateMatchForm', () => {
     ];
     const errors = validateMatchForm(form);
     expect(errors.events).toContain('第 2 条事件');
+  });
+
+  it('rejects a home and away side that resolve to the same team through an alias', () => {
+    const state = makeState({
+      teamAliases: [
+        {
+          id: 'alias-north-old',
+          teamId: ids.north,
+          alias: '北岸旧称',
+          createdAt: '2024-01-02T00:00:00.000Z',
+        },
+      ],
+    });
+    const form = { ...minimalForm(), homeTeamName: '北岸旧称', awayTeamName: '北岸联' };
+    expect(validateMatchForm(form)).toEqual({});
+    const errors = validateMatchForm(form, state);
+    expect(errors.awayTeamName).toContain('同一支球队');
   });
 });
 

@@ -31,6 +31,9 @@ const TimelinePage = lazy(() =>
 const SettingsPage = lazy(() =>
   import('./pages/SettingsPage').then((module) => ({ default: module.SettingsPage })),
 );
+const TeamsPage = lazy(() =>
+  import('./pages/TeamsPage').then((module) => ({ default: module.TeamsPage })),
+);
 const NotFoundPage = lazy(() =>
   import('./pages/NotFoundPage').then((module) => ({ default: module.NotFoundPage })),
 );
@@ -53,6 +56,7 @@ export default function App() {
               <Route path="/venues" element={<VenuesPage />} />
               <Route path="/venues/:venueId" element={<VenueDetailPage />} />
               <Route path="/timeline" element={<TimelinePage />} />
+              <Route path="/teams" element={<TeamsPage />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/stats" element={<Navigate to="/#stats" replace />} />
               <Route path="*" element={<NotFoundPage />} />

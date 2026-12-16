@@ -5,10 +5,10 @@ import type {
   MatchEvent,
   MatchFormValues,
   Team,
+  TeamAlias,
   Venue,
 } from '../types';
-import { getCompetition, getTeam, getVenue } from './domain';
-import { sortEvents } from './domain';
+import { getCompetition, getTeam, getVenue, sortEvents } from './domain';
 import {
   centsToInput,
   newId,
@@ -17,6 +17,11 @@ import {
   parseMoneyToCents,
 } from './utils';
 import { validateMatchForm } from './validation';
+import {
+  findTeamByNameOrAlias,
+  homeTeamDisplayName,
+  awayTeamDisplayName,
+} from './teams';
 
 function optional(value: string): string | undefined {
   const trimmed = value.trim();
@@ -29,10 +34,14 @@ function optionalInt(value: string): number | undefined {
   return Number(trimmed);
 }
 
-function findOrCreateTeam(teams: Team[], name: string, now: string): Team {
-  const key = normalizeName(name);
-  const existing = teams.find((team) => normalizeName(team.name) === key);
-  if (existing) return existing;
+function findOrCreateTeam(
+  teams: Team[],
+  aliases: TeamAlias[],
+  name: string,
+  now: string,
+): Team {
+  const resolved = findTeamByNameOrAlias(teams, aliases, name);
+  if (resolved) return resolved.team;
   const team: Team = { id: newId(), name, createdAt: now };
   teams.push(team);
   return team;
@@ -134,14 +143,13 @@ export function pruneOrphanEntities(state: AppState): AppState {
   return {
     ...state,
     teams: state.teams.filter((team) => teamIds.has(team.id)),
+    teamAliases: state.teamAliases.filter((alias) => teamIds.has(alias.teamId)),
     competitions: state.competitions.filter((competition) => competitionIds.has(competition.id)),
     venues: state.venues.filter((venue) => venueIds.has(venue.id)),
   };
 }
 
 export function formValuesFromMatch(state: AppState, match: Match): MatchFormValues {
-  const home = getTeam(state, match.homeTeamId);
-  const away = getTeam(state, match.awayTeamId);
   const competition = getCompetition(state, match.competitionId);
   const venue = getVenue(state, match.venueId);
   return {
@@ -150,8 +158,8 @@ export function formValuesFromMatch(state: AppState, match: Match): MatchFormVal
     competitionName: competition?.name || '',
     season: match.season || '',
     round: match.round || '',
-    homeTeamName: home?.name || '',
-    awayTeamName: away?.name || '',
+    homeTeamName: homeTeamDisplayName(state, match),
+    awayTeamName: awayTeamDisplayName(state, match),
     homeScore: match.homeScore === undefined ? '' : String(match.homeScore),
     awayScore: match.awayScore === undefined ? '' : String(match.awayScore),
     homeHalfScore: match.homeHalfScore === undefined ? '' : String(match.homeHalfScore),
@@ -194,7 +202,7 @@ export function saveMatchFromForm(
   values: MatchFormValues,
   existing?: Match,
 ): { state: AppState; matchId: string } {
-  const errors = validateMatchForm(values);
+  const errors = validateMatchForm(values, state);
   if (Object.keys(errors).length > 0) {
     throw new Error('表单校验未通过');
   }
@@ -203,8 +211,28 @@ export function saveMatchFromForm(
   const competitions = [...state.competitions];
   const venues = [...state.venues];
 
-  const homeTeam = findOrCreateTeam(teams, values.homeTeamName.trim(), now);
-  const awayTeam = findOrCreateTeam(teams, values.awayTeamName.trim(), now);
+  const homeInput = values.homeTeamName.trim();
+  const awayInput = values.awayTeamName.trim();
+  const existingHomeSnapshot = existing
+    ? (existing.homeTeamName?.trim() || getTeam(state, existing.homeTeamId)?.name)
+    : undefined;
+  const existingAwaySnapshot = existing
+    ? (existing.awayTeamName?.trim() || getTeam(state, existing.awayTeamId)?.name)
+    : undefined;
+  const keptHomeId =
+    existing && existingHomeSnapshot && normalizeName(existingHomeSnapshot) === normalizeName(homeInput)
+      ? existing.homeTeamId
+      : undefined;
+  const keptAwayId =
+    existing && existingAwaySnapshot && normalizeName(existingAwaySnapshot) === normalizeName(awayInput)
+      ? existing.awayTeamId
+      : undefined;
+  const homeTeam =
+    (keptHomeId ? teams.find((team) => team.id === keptHomeId) : undefined) ||
+    findOrCreateTeam(teams, state.teamAliases, homeInput, now);
+  const awayTeam =
+    (keptAwayId ? teams.find((team) => team.id === keptAwayId) : undefined) ||
+    findOrCreateTeam(teams, state.teamAliases, awayInput, now);
   const competition = optional(values.competitionName)
     ? findOrCreateCompetition(competitions, values.competitionName.trim(), now)
     : undefined;
@@ -239,6 +267,8 @@ export function saveMatchFromForm(
     ...(optional(values.round) ? { round: optional(values.round) } : {}),
     homeTeamId: homeTeam.id,
     awayTeamId: awayTeam.id,
+    homeTeamName: homeInput,
+    awayTeamName: awayInput,
     ...(optionalInt(values.homeScore) !== undefined ? { homeScore: optionalInt(values.homeScore) } : {}),
     ...(optionalInt(values.awayScore) !== undefined ? { awayScore: optionalInt(values.awayScore) } : {}),
     ...(optionalInt(values.homeHalfScore) !== undefined

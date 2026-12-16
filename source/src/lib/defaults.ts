@@ -10,6 +10,7 @@ export function createDefaultState(): AppState {
   return {
     schemaVersion: 1,
     teams: [],
+    teamAliases: [],
     competitions: [],
     venues: [],
     matches: [],

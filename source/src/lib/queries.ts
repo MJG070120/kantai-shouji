@@ -127,12 +127,21 @@ export function searchMatch(state: AppState, match: Match, query: string): boole
   const away = getTeam(state, match.awayTeamId);
   const supported = getTeam(state, match.supportedTeamId);
   const venue = getVenue(state, match.venueId);
+  const teamIds = new Set(
+    [match.homeTeamId, match.awayTeamId, match.supportedTeamId].filter((id): id is string => Boolean(id)),
+  );
+  const aliasNames = state.teamAliases
+    .filter((alias) => teamIds.has(alias.teamId))
+    .map((alias) => alias.alias);
   const haystack = normalizeName(
     [
       match.date,
+      match.homeTeamName,
+      match.awayTeamName,
       home?.name,
       away?.name,
       supported?.name,
+      ...aliasNames,
       competition?.name,
       match.season,
       match.round,

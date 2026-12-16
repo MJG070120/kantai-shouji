@@ -1,4 +1,4 @@
-import type { MatchEvent, MatchFormValues } from '../types';
+import type { AppState, MatchEvent, MatchFormValues } from '../types';
 import {
   EVENT_PHASES,
   EVENT_SIDES,
@@ -13,6 +13,7 @@ import {
   parseMoneyToCents,
   todayLocalISO,
 } from './utils';
+import { resolveExistingTeam } from './teams';
 
 export type FormErrors = Partial<Record<keyof MatchFormValues, string>>;
 
@@ -92,7 +93,7 @@ export function validateEvent(event: MatchEvent): string | null {
   return null;
 }
 
-export function validateMatchForm(values: MatchFormValues): FormErrors {
+export function validateMatchForm(values: MatchFormValues, state?: AppState): FormErrors {
   const errors: FormErrors = {};
 
   if (!values.date.trim()) errors.date = '请选择比赛日期';
@@ -114,6 +115,13 @@ export function validateMatchForm(values: MatchFormValues): FormErrors {
     normalizeName(values.homeTeamName) === normalizeName(values.awayTeamName)
   ) {
     errors.awayTeamName = '主队和客队不能是同一支球队';
+  }
+  if (state && values.homeTeamName.trim() && values.awayTeamName.trim() && !errors.awayTeamName) {
+    const home = resolveExistingTeam(state, values.homeTeamName);
+    const away = resolveExistingTeam(state, values.awayTeamName);
+    if (home && away && home.team.id === away.team.id) {
+      errors.awayTeamName = `主队和客队属于同一支球队「${home.team.name}」，不能互相对阵`;
+    }
   }
 
   const homeFull = parseOptionalInt(values.homeScore);

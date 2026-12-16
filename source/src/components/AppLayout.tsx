@@ -16,6 +16,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Users,
   X,
 } from 'lucide-react';
 import { BrandLockup, LogoMark } from './Brand';
@@ -317,6 +318,7 @@ function MobileMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
     { to: '/matches/new', label: '添加比赛', description: '手动记录一场现场观赛', icon: Plus },
     { to: '/venues', label: '球场收集', description: '按球场回看去过的比赛', icon: MapPin },
     { to: '/timeline', label: '观赛时间线', description: '沿着时间回看每一场', icon: Clock3 },
+    { to: '/teams', label: '球队名称', description: '合并同队异名、管理曾用名', icon: Users },
     { to: '/settings', label: '设置与备份', description: '导入导出、偏好与本地数据', icon: Settings },
   ];
   return (

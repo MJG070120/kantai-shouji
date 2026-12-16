@@ -19,6 +19,13 @@ export interface Team {
   createdAt: string;
 }
 
+export interface TeamAlias {
+  id: ID;
+  teamId: ID;
+  alias: string;
+  createdAt: string;
+}
+
 export interface Competition {
   id: ID;
   name: string;
@@ -67,6 +74,9 @@ export interface Match {
   round?: string;
   homeTeamId: ID;
   awayTeamId: ID;
+  /** 该场比赛录入时使用的队名快照；没有时回退到球队当前名称。 */
+  homeTeamName?: string;
+  awayTeamName?: string;
   homeScore?: number;
   awayScore?: number;
   homeHalfScore?: number;
@@ -105,6 +115,7 @@ export interface AppSettings {
 export interface AppState {
   schemaVersion: 1;
   teams: Team[];
+  teamAliases: TeamAlias[];
   competitions: Competition[];
   venues: Venue[];
   matches: Match[];
@@ -161,6 +172,7 @@ export interface BackupBundle {
   exportedAt: string;
   data: {
     teams: Team[];
+    teamAliases: TeamAlias[];
     competitions: Competition[];
     venues: Venue[];
     matches: Match[];

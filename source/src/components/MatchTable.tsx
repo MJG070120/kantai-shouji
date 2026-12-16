@@ -5,12 +5,13 @@ import { useAppStore } from '../store/AppStore';
 import {
   attendanceType,
   competitionName,
+  getTeam,
   getVenue,
   matchResult,
   scoreComplete,
-  teamName,
   venueLocation,
 } from '../lib/domain';
+import { awayTeamDisplayName, homeTeamDisplayName } from '../lib/teams';
 import { ATTENDANCE_LABELS } from '../lib/constants';
 import { formatDateShort } from '../lib/utils';
 import { ResultBadge } from './ui';
@@ -39,6 +40,10 @@ export function MatchTable({ matches }: { matches: Match[] }) {
               const venue = getVenue(state, match.venueId);
               const result = matchResult(match);
               const score = scoreComplete(match) ? `${match.homeScore} : ${match.awayScore}` : '待补充';
+              const homeName = homeTeamDisplayName(state, match);
+              const awayName = awayTeamDisplayName(state, match);
+              const homeCanonical = getTeam(state, match.homeTeamId)?.name;
+              const awayCanonical = getTeam(state, match.awayTeamId)?.name;
               return (
                 <tr
                   key={match.id}
@@ -56,9 +61,19 @@ export function MatchTable({ matches }: { matches: Match[] }) {
                     {competitionName(state, match.competitionId)}
                   </td>
                   <td className="max-w-[250px] px-3 py-3.5">
-                    <Link to={`/matches/${match.id}`} className="font-medium text-ink hover:text-forest">
-                      {teamName(state, match.homeTeamId)} <span className="font-normal text-muted">vs</span>{' '}
-                      {teamName(state, match.awayTeamId)}
+                    <Link
+                      to={`/matches/${match.id}`}
+                      className="font-medium text-ink hover:text-forest"
+                      title={
+                        [
+                          homeCanonical && homeCanonical !== homeName ? `统计归属：${homeCanonical}` : null,
+                          awayCanonical && awayCanonical !== awayName ? `统计归属：${awayCanonical}` : null,
+                        ]
+                          .filter(Boolean)
+                          .join('；') || undefined
+                      }
+                    >
+                      {homeName} <span className="font-normal text-muted">vs</span> {awayName}
                     </Link>
                   </td>
                   <td className="whitespace-nowrap px-3 py-3.5 font-display text-lg font-semibold text-ink">

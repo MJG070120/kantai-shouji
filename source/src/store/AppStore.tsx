@@ -12,6 +12,7 @@ import {
 import type { AppState } from '../types';
 import { loadState, prunePhotoBlobs, saveState } from '../lib/db';
 import { createDefaultState, DEFAULT_SETTINGS } from '../lib/defaults';
+import { backfillTeamNameSnapshots } from '../lib/teams';
 
 interface AppStoreValue {
   state: AppState;
@@ -26,15 +27,16 @@ function normalizeLoadedState(raw: AppState): AppState {
   if (!raw || raw.schemaVersion !== 1 || !Array.isArray(raw.matches)) {
     return createDefaultState();
   }
-  return {
+  return backfillTeamNameSnapshots({
     ...createDefaultState(),
     ...raw,
     settings: { ...DEFAULT_SETTINGS, ...(raw.settings || {}) },
     teams: raw.teams || [],
+    teamAliases: raw.teamAliases || [],
     competitions: raw.competitions || [],
     venues: raw.venues || [],
     matches: raw.matches || [],
-  };
+  });
 }
 
 let loadingStatePromise: Promise<AppState> | null = null;

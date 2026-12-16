@@ -37,9 +37,13 @@ import {
   matchResult,
   scoreComplete,
   sortEvents,
-  teamName,
   venueLocation,
 } from '../lib/domain';
+import {
+  awayTeamDisplayName,
+  homeTeamDisplayName,
+  supportedTeamDisplayName,
+} from '../lib/teams';
 import {
   formatDateWithWeekday,
   formatDateTime,
@@ -115,8 +119,10 @@ function EventGroup({
       <div className="border-t border-line/60 px-4 pb-4 pt-1">
         <ol className="relative space-y-0 before:absolute before:bottom-3 before:left-[39px] before:top-3 before:w-px before:bg-line/80 sm:before:left-[47px]">
           {events.map((event) => {
-            const team = event.side === 'home' ? match.homeTeamId : match.awayTeamId;
-            const teamLabel = teamName(state, team);
+            const teamLabel =
+              event.side === 'home'
+                ? homeTeamDisplayName(state, match)
+                : awayTeamDisplayName(state, match);
             const isGoalLike =
               event.type === 'goal' || event.type === 'penalty_goal' || event.type === 'own_goal';
             return (
@@ -192,7 +198,7 @@ export function MatchDetailPage() {
   const [deleting, setDeleting] = useState(false);
   usePageTitle(
     match
-      ? `${teamName(state, match.homeTeamId)} vs ${teamName(state, match.awayTeamId)}`
+      ? `${homeTeamDisplayName(state, match)} vs ${awayTeamDisplayName(state, match)}`
       : '找不到比赛',
   );
 
@@ -221,11 +227,16 @@ export function MatchDetailPage() {
 
   const home = getTeam(state, match.homeTeamId);
   const away = getTeam(state, match.awayTeamId);
-  const homeName = home?.name || '未知球队';
-  const awayName = away?.name || '未知球队';
+  const homeCanonical = home?.name || '未知球队';
+  const awayCanonical = away?.name || '未知球队';
+  const homeName = homeTeamDisplayName(state, match);
+  const awayName = awayTeamDisplayName(state, match);
+  const homeHistorical = homeName !== homeCanonical;
+  const awayHistorical = awayName !== awayCanonical;
   const competition = getCompetition(state, match.competitionId);
   const venue = getVenue(state, match.venueId);
   const supported = getTeam(state, match.supportedTeamId);
+  const supportedName = supportedTeamDisplayName(state, match);
   const result = matchResult(match);
   const attendance = attendanceType(match);
   const hasScore = scoreComplete(match);
@@ -297,11 +308,16 @@ export function MatchDetailPage() {
 
           <div className="mt-8 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-3 sm:gap-6">
             <div className="flex min-w-0 flex-col items-center text-center">
-              <TeamMonogram name={homeName} size="lg" />
+              <TeamMonogram name={homeCanonical} size="lg" />
               <h1 className="mt-4 max-w-full break-words font-display text-lg font-semibold leading-tight text-paper sm:text-2xl">
                 {homeName}
               </h1>
               <p className="mt-1 text-[10px] tracking-wider text-paper/40">主队</p>
+              {homeHistorical ? (
+                <p className="mt-1.5 rounded-full border border-paper/10 px-2 py-0.5 text-[9px] text-paper/45">
+                  统计归属 · {homeCanonical}
+                </p>
+              ) : null}
             </div>
             <div className="flex min-w-[94px] flex-col items-center pt-2 sm:min-w-[150px]">
               {hasScore ? (
@@ -336,9 +352,9 @@ export function MatchDetailPage() {
                 ) : null}
               </div>
               <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                {supported ? (
+                {supported && supportedName ? (
                   <>
-                    <span className="text-[10px] text-paper/45">我支持 {supported.name}</span>
+                    <span className="text-[10px] text-paper/45">我支持 {supportedName}</span>
                     {result ? <ResultBadge result={result} size="md" /> : null}
                   </>
                 ) : (
@@ -349,11 +365,16 @@ export function MatchDetailPage() {
               </div>
             </div>
             <div className="flex min-w-0 flex-col items-center text-center">
-              <TeamMonogram name={awayName} size="lg" />
+              <TeamMonogram name={awayCanonical} size="lg" />
               <h2 className="mt-4 max-w-full break-words font-display text-lg font-semibold leading-tight text-paper sm:text-2xl">
                 {awayName}
               </h2>
               <p className="mt-1 text-[10px] tracking-wider text-paper/40">客队</p>
+              {awayHistorical ? (
+                <p className="mt-1.5 rounded-full border border-paper/10 px-2 py-0.5 text-[9px] text-paper/45">
+                  统计归属 · {awayCanonical}
+                </p>
+              ) : null}
             </div>
           </div>
 

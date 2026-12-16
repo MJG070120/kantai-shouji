@@ -31,6 +31,7 @@ function makeBundle(overrides: Partial<BackupBundle['data']> = {}): BackupBundle
     exportedAt: '2025-04-13T00:00:00.000Z',
     data: {
       teams: state.teams,
+      teamAliases: state.teamAliases,
       competitions: state.competitions,
       venues: state.venues,
       matches: state.matches,
@@ -105,6 +106,59 @@ describe('backup validation', () => {
     badRef.data.matches[0].venueId = 'missing-venue';
     expect(validateBackupObject(badRef).errors.some((error) => error.includes('球场不存在'))).toBe(true);
   });
+
+  it('validates team aliases and accepts older backups without alias data', () => {
+    const bundle = makeBundle();
+    bundle.data.teamAliases = [
+      {
+        id: 'alias-north-old',
+        teamId: ids.north,
+        alias: '北岸旧称',
+        createdAt: '2024-01-02T00:00:00.000Z',
+      },
+    ];
+    bundle.data.matches[0].homeTeamName = '北岸旧称';
+    bundle.data.matches[0].awayTeamName = '松林竞技';
+    const valid = validateBackupObject(bundle);
+    expect(valid.errors).toEqual([]);
+    expect(valid.bundle?.data.teamAliases).toHaveLength(1);
+    expect(valid.bundle?.data.matches[0].homeTeamName).toBe('北岸旧称');
+
+    const duplicate = structuredClone(bundle);
+    duplicate.data.teamAliases.push({
+      id: 'alias-north-old-2',
+      teamId: ids.north,
+      alias: ' 北岸旧称 ',
+      createdAt: '2024-01-03T00:00:00.000Z',
+    });
+    expect(validateBackupObject(duplicate).errors.some((error) => error.includes('曾用名重复'))).toBe(true);
+
+    const canonicalCollision = structuredClone(bundle);
+    canonicalCollision.data.teamAliases[0].alias = '松林竞技';
+    expect(
+      validateBackupObject(canonicalCollision).errors.some((error) =>
+        error.includes('不能与任何球队的当前名称相同'),
+      ),
+    ).toBe(true);
+
+    const missingTeam = structuredClone(bundle);
+    missingTeam.data.teamAliases[0].teamId = 'missing-team';
+    expect(validateBackupObject(missingTeam).errors.some((error) => error.includes('球队不存在'))).toBe(true);
+
+    const snapshotConflict = structuredClone(bundle);
+    snapshotConflict.data.matches[0].awayTeamName = '北岸旧称';
+    expect(
+      validateBackupObject(snapshotConflict).errors.some((error) =>
+        error.includes('比赛历史队名'),
+      ),
+    ).toBe(true);
+
+    const legacy = structuredClone(bundle) as unknown as { data: Record<string, unknown> };
+    delete legacy.data.teamAliases;
+    const legacyResult = validateBackupObject(legacy);
+    expect(legacyResult.errors).toEqual([]);
+    expect(legacyResult.bundle?.data.teamAliases).toEqual([]);
+  });
 });
 
 describe('mergeBackup', () => {
@@ -132,6 +186,20 @@ describe('mergeBackup', () => {
         teams: [
           { id: 'incoming-north', name: '北岸联', createdAt: '2024-01-01T00:00:00.000Z' },
           { id: 'incoming-pine', name: '松林竞技', createdAt: '2024-01-01T00:00:00.000Z' },
+        ],
+        teamAliases: [
+          {
+            id: 'incoming-alias-north',
+            teamId: 'incoming-north',
+            alias: '北岸旧称',
+            createdAt: '2024-01-02T00:00:00.000Z',
+          },
+          {
+            id: 'incoming-alias-pine',
+            teamId: 'incoming-pine',
+            alias: '松林旧称',
+            createdAt: '2024-01-02T00:00:00.000Z',
+          },
         ],
         competitions: [
           { id: 'incoming-league', name: '城市联赛', createdAt: '2024-01-01T00:00:00.000Z' },
@@ -167,6 +235,14 @@ describe('mergeBackup', () => {
     expect(merged?.supportedTeamId).toBe(ids.north);
     expect(merged?.competitionId).toBe(ids.league);
     expect(merged?.venueId).toBe(ids.jiangwan);
+    expect(
+      outcome.state.teamAliases
+        .filter((alias) => alias.teamId === ids.north)
+        .map((alias) => alias.alias),
+    ).toEqual(['北岸旧称']);
+    expect(
+      outcome.state.teamAliases.find((alias) => alias.id === 'incoming-alias-pine')?.teamId,
+    ).toBe(ids.pine);
   });
 
   it('does not overwrite an existing entity when the same id means a different team', () => {
@@ -195,6 +271,7 @@ describe('mergeBackup', () => {
       exportedAt: '2025-03-02T00:00:00.000Z',
       data: {
         teams: [conflictingTeam, pineTeam],
+        teamAliases: [],
         competitions: current.competitions,
         venues: current.venues,
         matches: [incomingMatch],
@@ -209,6 +286,59 @@ describe('mergeBackup', () => {
     const newTeam = outcome.state.teams.find((team) => team.name === '名称完全不同的球队');
     expect(newTeam?.id).not.toBe(ids.north);
     expect(outcome.state.matches.find((match) => match.id === 'conflict-match')?.homeTeamId).toBe(newTeam?.id);
+  });
+
+  it('maps an imported team onto a matching local alias', () => {
+    const current = makeState({
+      teamAliases: [
+        {
+          id: 'alias-north-old',
+          teamId: ids.north,
+          alias: '北岸旧称',
+          createdAt: '2024-01-02T00:00:00.000Z',
+        },
+      ],
+      matches: [makeMatch({ id: 'existing', date: '2025-01-15' })],
+    });
+    const oldNameTeam: Team = {
+      id: 'imported-old-name',
+      name: '北岸旧称',
+      createdAt: '2024-01-01T00:00:00.000Z',
+    };
+    const incoming: BackupBundle = {
+      app: 'kantai-notes',
+      version: 1,
+      exportedAt: '2025-03-02T00:00:00.000Z',
+      data: {
+        teams: [oldNameTeam, current.teams.find((team) => team.id === ids.pine)!],
+        teamAliases: [],
+        competitions: current.competitions,
+        venues: current.venues,
+        matches: [
+          makeMatch({
+            id: 'alias-import',
+            date: '2025-03-01',
+            homeTeamId: 'imported-old-name',
+            awayTeamId: ids.pine,
+            supportedTeamId: 'imported-old-name',
+            homeTeamName: '北岸旧称',
+            awayTeamName: '松林竞技',
+          }),
+        ],
+        settings: current.settings,
+      },
+      photoFiles: [],
+    };
+    const preview = mergePreviewCounts(current, incoming);
+    expect(preview.newTeams).toBe(0);
+    const outcome = mergeBackup(current, incoming);
+    const imported = outcome.state.matches.find((match) => match.id === 'alias-import');
+    expect(imported?.homeTeamId).toBe(ids.north);
+    expect(imported?.supportedTeamId).toBe(ids.north);
+    expect(outcome.state.teams.some((team) => team.id === 'imported-old-name')).toBe(false);
+    expect(outcome.state.teams.find((team) => team.id === ids.north)?.name).toBe('北岸联');
+    expect(imported?.homeTeamName).toBe('北岸旧称');
+    expect(outcome.warnings.some((warning) => warning.includes('命中本机曾用名'))).toBe(true);
   });
 
   it('skips existing match ids and photo id conflicts', () => {
@@ -244,7 +374,16 @@ describe('mergeBackup', () => {
 
 describe('replaceFromBackup and export', () => {
   it('replaces the state and settings from the bundle', () => {
+    const aliases = [
+      {
+        id: 'alias-north-old',
+        teamId: ids.north,
+        alias: '北岸旧称',
+        createdAt: '2024-01-02T00:00:00.000Z',
+      },
+    ];
     const bundle = makeBundle({
+      teamAliases: aliases,
       settings: {
         defaultView: 'table',
         defaultCurrency: 'JPY',
@@ -254,16 +393,26 @@ describe('replaceFromBackup and export', () => {
     });
     const state = replaceFromBackup(bundle);
     expect(state.matches).toHaveLength(1);
+    expect(state.teamAliases).toEqual(aliases);
     expect(state.settings.defaultView).toBe('table');
     expect(state.settings.backupReminderDays).toBe(14);
   });
 
   it('builds a self-contained bundle for matches without photos', async () => {
-    const state = makeState();
+    const aliases = [
+      {
+        id: 'alias-north-old',
+        teamId: ids.north,
+        alias: '北岸旧称',
+        createdAt: '2024-01-02T00:00:00.000Z',
+      },
+    ];
+    const state = makeState({ teamAliases: aliases });
     const { bundle, missingPhotos } = await buildBackupBundle(state);
     expect(bundle.app).toBe('kantai-notes');
     expect(bundle.version).toBe(1);
     expect(bundle.photoFiles).toEqual([]);
+    expect(bundle.data.teamAliases).toEqual(aliases);
     expect(missingPhotos).toBe(0);
     expect(validateBackupObject(bundle).errors).toEqual([]);
   });
@@ -290,5 +439,30 @@ describe('buildCsv', () => {
     expect(csv).toContain('23\'');
     expect(csv).toContain('2-1');
     // 一场比赛一行（注释中的换行被 CSV 引号包裹，不拆行）。
+  });
+
+  it('writes the historical team names from the match snapshot into CSV', () => {
+    const state = makeState({
+      teamAliases: [
+        {
+          id: 'alias-north-old',
+          teamId: ids.north,
+          alias: '北岸旧称',
+          createdAt: '2024-01-02T00:00:00.000Z',
+        },
+      ],
+      matches: [
+        makeMatch({
+          id: 'csv-snapshot',
+          date: '2025-04-12',
+          homeTeamName: '北岸旧称',
+          awayTeamName: '松林竞技',
+          supportedTeamId: ids.north,
+        }),
+      ],
+    });
+    const csv = buildCsv(state);
+    expect(csv).toContain(',北岸旧称,松林竞技,2-1,');
+    expect(csv).toContain('北岸旧称');
   });
 });

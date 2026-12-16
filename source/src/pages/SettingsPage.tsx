@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import {
+  ArrowRight,
   Check,
   CircleCheck,
   CloudUpload,
@@ -12,6 +14,7 @@ import {
   ShieldCheck,
   Trash2,
   TriangleAlert,
+  Users,
 } from 'lucide-react';
 import type { AppState, BackupBundle } from '../types';
 import { usePageTitle } from '../hooks/usePageTitle';
@@ -434,6 +437,27 @@ export function SettingsPage() {
                   超过间隔没有导出 JSON 备份时，首页和设置页会出现提醒。不会发送任何通知。
                 </p>
               </label>
+            </div>
+          </SettingsSection>
+
+          <SettingsSection
+            icon={Users}
+            title="球队名称"
+            description="同一支球队在不同年份可能使用不同名字。"
+          >
+            <p className="text-sm leading-6 text-ink-soft">
+              合并球队或添加曾用名后，统计、筛选和独立球队数会按同一个球队身份计算；
+              每场比赛仍保留当时记录的队名。
+            </p>
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line/70 bg-paper/30 px-4 py-3.5">
+              <p className="text-xs text-muted">
+                当前有 <span className="font-semibold text-ink">{state.teams.length}</span> 支球队、
+                <span className="font-semibold text-ink">{state.teamAliases.length}</span> 个曾用名
+              </p>
+              <Link to="/teams" className="btn-secondary px-3.5 py-2 text-xs">
+                管理球队名称
+                <ArrowRight size={14} aria-hidden />
+              </Link>
             </div>
           </SettingsSection>
         </div>

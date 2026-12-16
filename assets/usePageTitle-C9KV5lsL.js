@@ -1,0 +1,1 @@
+import{Pt as e,X as t,jt as n}from"./index-JH7LhMFl.js";var r=e(n(),1);function i(e){r.useEffect(()=>{document.title=e?`${e} · ${t}`:`${t} · 我的现场观赛记录`},[e])}export{i as t};

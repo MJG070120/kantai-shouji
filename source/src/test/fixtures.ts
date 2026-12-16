@@ -86,6 +86,7 @@ export function makeState(overrides: Partial<AppState> = {}): AppState {
   return {
     schemaVersion: 1,
     teams: [...baseTeams],
+    teamAliases: [],
     competitions: [...baseCompetitions],
     venues: [...baseVenues],
     matches: [],
