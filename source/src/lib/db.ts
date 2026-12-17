@@ -1,7 +1,7 @@
 import type { AppState } from '../types';
 
 const DB_NAME = 'kantai-shouji';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STATE_KEY = 'app';
 
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -34,6 +34,7 @@ function openDb(): Promise<IDBDatabase> {
       const db = request.result;
       if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
       if (!db.objectStoreNames.contains('photos')) db.createObjectStore('photos', { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('crests')) db.createObjectStore('crests', { keyPath: 'id' });
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error || new Error('无法打开本地数据库'));
@@ -113,11 +114,59 @@ export async function prunePhotoBlobs(keepIds: Set<string>): Promise<void> {
   await transactionDone(tx);
 }
 
+export async function putCrestBlob(id: string, blob: Blob): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction('crests', 'readwrite');
+  tx.objectStore('crests').put({ id, blob });
+  await transactionDone(tx);
+}
+
+export async function putCrestBlobs(entries: { id: string; blob: Blob }[]): Promise<void> {
+  if (entries.length === 0) return;
+  const db = await openDb();
+  const tx = db.transaction('crests', 'readwrite');
+  const store = tx.objectStore('crests');
+  for (const entry of entries) store.put({ id: entry.id, blob: entry.blob });
+  await transactionDone(tx);
+}
+
+export async function getCrestBlob(id: string): Promise<Blob | null> {
+  const db = await openDb();
+  const tx = db.transaction('crests', 'readonly');
+  const record = await requestToPromise<{ id: string; blob: Blob } | undefined>(
+    tx.objectStore('crests').get(id),
+  );
+  return record?.blob ?? null;
+}
+
+/** 清理不再被任何球队或曾用名引用的队徽 blob。 */
+export async function pruneCrestBlobs(keepIds: Set<string>): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction('crests', 'readwrite');
+  const store = tx.objectStore('crests');
+  await new Promise<void>((resolve, reject) => {
+    const cursorRequest = store.openCursor();
+    cursorRequest.onerror = () => reject(cursorRequest.error || new Error('清理队徽失败'));
+    cursorRequest.onsuccess = () => {
+      const cursor = cursorRequest.result;
+      if (!cursor) {
+        resolve();
+        return;
+      }
+      const key = String(cursor.key);
+      if (!keepIds.has(key)) cursor.delete();
+      cursor.continue();
+    };
+  });
+  await transactionDone(tx);
+}
+
 export async function clearAllData(): Promise<void> {
   const db = await openDb();
-  const tx = db.transaction(['kv', 'photos'], 'readwrite');
+  const tx = db.transaction(['kv', 'photos', 'crests'], 'readwrite');
   tx.objectStore('kv').delete(STATE_KEY);
   tx.objectStore('photos').clear();
+  tx.objectStore('crests').clear();
   await transactionDone(tx);
 }
 

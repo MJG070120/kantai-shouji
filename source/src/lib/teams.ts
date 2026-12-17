@@ -57,6 +57,55 @@ export function supportedTeamDisplayName(state: AppState, match: Match): string 
   return canonicalName(state, match.supportedTeamId);
 }
 
+export interface MatchTeamIdentity {
+  side: 'home' | 'away';
+  teamId: string;
+  team?: Team;
+  alias?: TeamAlias;
+  canonicalName: string;
+  displayName: string;
+  /** 当前队名使用球队队徽；曾用名优先使用曾用队徽，没有时沿用当前队徽。 */
+  crestId?: string;
+}
+
+export function getMatchTeamIdentity(
+  state: AppState,
+  match: Match,
+  side: 'home' | 'away',
+): MatchTeamIdentity {
+  const teamId = side === 'home' ? match.homeTeamId : match.awayTeamId;
+  const team = state.teams.find((item) => item.id === teamId);
+  const snapshot = side === 'home' ? match.homeTeamName : match.awayTeamName;
+  const alias = team
+    ? state.teamAliases.find(
+        (item) =>
+          item.teamId === team.id &&
+          normalizeName(item.alias) === normalizeName(snapshot?.trim() || team.name),
+      )
+    : undefined;
+  const displayName = snapshot?.trim() || team?.name || (side === 'home' ? '主队' : '客队');
+  return {
+    side,
+    teamId,
+    team,
+    alias,
+    canonicalName: team?.name || displayName,
+    displayName,
+    crestId: alias?.crestId || team?.crestId,
+  };
+}
+
+export function collectCrestIds(state: AppState): Set<string> {
+  const ids = new Set<string>();
+  for (const team of state.teams) {
+    if (team.crestId) ids.add(team.crestId);
+  }
+  for (const alias of state.teamAliases) {
+    if (alias.crestId) ids.add(alias.crestId);
+  }
+  return ids;
+}
+
 /** 现有记录第一次加载到新版本时，把当前队名固化为历史快照。 */
 export function backfillTeamNameSnapshots(state: AppState): AppState {
   const teams = new Map(state.teams.map((team) => [team.id, team]));
@@ -205,6 +254,7 @@ export function mergeTeams(state: AppState, sourceId: string, targetId: string):
       id: newId(),
       teamId: targetId,
       alias: source.name,
+      ...(source.crestId ? { crestId: source.crestId } : {}),
       createdAt: nowIso(),
     });
     seenAliasKeys.add(sourceNameKey);
@@ -222,4 +272,32 @@ export function teamMatchCount(state: AppState, teamId: string): number {
   return state.matches.filter(
     (match) => match.homeTeamId === teamId || match.awayTeamId === teamId,
   ).length;
+}
+
+/** 设置或清除球队当前队徽；传入 undefined 表示移除。 */
+export function setTeamCrest(state: AppState, teamId: string, crestId: string | undefined): AppState {
+  return {
+    ...state,
+    teams: state.teams.map((team) => {
+      if (team.id !== teamId) return team;
+      const { crestId: _removed, ...rest } = team;
+      return crestId ? { ...rest, crestId } : rest;
+    }),
+  };
+}
+
+/** 设置或清除曾用名的曾用队徽；传入 undefined 表示移除。 */
+export function setTeamAliasCrest(
+  state: AppState,
+  aliasId: string,
+  crestId: string | undefined,
+): AppState {
+  return {
+    ...state,
+    teamAliases: state.teamAliases.map((alias) => {
+      if (alias.id !== aliasId) return alias;
+      const { crestId: _removed, ...rest } = alias;
+      return crestId ? { ...rest, crestId } : rest;
+    }),
+  };
 }

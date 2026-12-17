@@ -11,6 +11,9 @@ import {
 } from './backup';
 import { ids, makeEvent, makeMatch, makeState } from '../test/fixtures';
 
+const CREST_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
 function makeBundle(overrides: Partial<BackupBundle['data']> = {}): BackupBundle {
   const state = makeState({
     matches: [
@@ -39,6 +42,7 @@ function makeBundle(overrides: Partial<BackupBundle['data']> = {}): BackupBundle
       ...overrides,
     },
     photoFiles: [],
+    crestFiles: [],
   };
 }
 
@@ -159,6 +163,67 @@ describe('backup validation', () => {
     expect(legacyResult.errors).toEqual([]);
     expect(legacyResult.bundle?.data.teamAliases).toEqual([]);
   });
+
+  it('validates current and historical crest references and accepts backups without crest data', () => {
+    const bundle = makeBundle();
+    bundle.data.teams = bundle.data.teams.map((team, index) =>
+      index === 0 ? { ...team, crestId: 'crest-current' } : team,
+    );
+    bundle.data.teamAliases = [
+      {
+        id: 'alias-north-old',
+        teamId: ids.north,
+        alias: '北岸旧称',
+        crestId: 'crest-old',
+        createdAt: '2024-01-02T00:00:00.000Z',
+      },
+    ];
+    bundle.crestFiles = [
+      { id: 'crest-current', dataUrl: CREST_DATA_URL },
+      { id: 'crest-old', dataUrl: CREST_DATA_URL },
+    ];
+    const valid = validateBackupObject(bundle);
+    expect(valid.errors).toEqual([]);
+    expect(valid.warnings).toEqual([]);
+    expect(valid.counts).toMatchObject({ crestFiles: 2 });
+    expect(valid.bundle?.data.teams[0].crestId).toBe('crest-current');
+    expect(valid.bundle?.data.teamAliases[0].crestId).toBe('crest-old');
+    expect(valid.bundle?.crestFiles).toHaveLength(2);
+
+    const missingCurrent = structuredClone(bundle);
+    missingCurrent.crestFiles = missingCurrent.crestFiles.filter((file) => file.id !== 'crest-current');
+    expect(
+      validateBackupObject(missingCurrent).errors.some((error) => error.includes('缺少对应的队徽数据')),
+    ).toBe(true);
+
+    const missingAlias = structuredClone(bundle);
+    missingAlias.crestFiles = missingAlias.crestFiles.filter((file) => file.id !== 'crest-old');
+    expect(
+      validateBackupObject(missingAlias).errors.some((error) => error.includes('缺少对应的曾用队徽数据')),
+    ).toBe(true);
+
+    const duplicate = structuredClone(bundle);
+    duplicate.crestFiles.push({ ...duplicate.crestFiles[0] });
+    expect(validateBackupObject(duplicate).errors.some((error) => error.includes('队徽数据 ID 重复'))).toBe(true);
+
+    const unused = structuredClone(bundle);
+    unused.crestFiles.push({ id: 'crest-unused', dataUrl: CREST_DATA_URL });
+    const unusedResult = validateBackupObject(unused);
+    expect(unusedResult.errors).toEqual([]);
+    expect(unusedResult.warnings.some((warning) => warning.includes('未被使用的队徽数据'))).toBe(true);
+
+    const legacy = structuredClone(bundle) as unknown as {
+      crestFiles?: unknown;
+      data: { teams: Record<string, unknown>[]; teamAliases: Record<string, unknown>[] };
+    };
+    delete legacy.crestFiles;
+    for (const team of legacy.data.teams) delete team.crestId;
+    for (const alias of legacy.data.teamAliases) delete alias.crestId;
+    const legacyResult = validateBackupObject(legacy);
+    expect(legacyResult.errors).toEqual([]);
+    expect(legacyResult.bundle?.crestFiles).toEqual([]);
+    expect(legacyResult.bundle?.data.teams[0].crestId).toBeUndefined();
+  });
 });
 
 describe('mergeBackup', () => {
@@ -217,6 +282,7 @@ describe('mergeBackup', () => {
         settings: current.settings,
       },
       photoFiles: [],
+      crestFiles: [],
     };
     const preview = mergePreviewCounts(current, incoming);
     expect(preview).toMatchObject({ newMatches: 1, existingMatches: 0, newTeams: 0, newVenues: 0, newCompetitions: 0 });
@@ -278,6 +344,7 @@ describe('mergeBackup', () => {
         settings: current.settings,
       },
       photoFiles: [],
+      crestFiles: [],
     };
     const outcome = mergeBackup(current, incoming);
     expect(outcome.state.teams.find((team) => team.id === ids.north)?.name).toBe('北岸联');
@@ -328,6 +395,7 @@ describe('mergeBackup', () => {
         settings: current.settings,
       },
       photoFiles: [],
+      crestFiles: [],
     };
     const preview = mergePreviewCounts(current, incoming);
     expect(preview.newTeams).toBe(0);
@@ -339,6 +407,66 @@ describe('mergeBackup', () => {
     expect(outcome.state.teams.find((team) => team.id === ids.north)?.name).toBe('北岸联');
     expect(imported?.homeTeamName).toBe('北岸旧称');
     expect(outcome.warnings.some((warning) => warning.includes('命中本机曾用名'))).toBe(true);
+  });
+
+  it('stores imported crest files under fresh ids for new teams and aliases', () => {
+    const current = makeState();
+    const incoming = makeBundle();
+    incoming.data.teams = incoming.data.teams.map((team) =>
+      team.id === ids.north ? { ...team, name: '新北岸联', crestId: 'incoming-crest' } : team,
+    );
+    incoming.data.teamAliases = [
+      {
+        id: 'incoming-alias-new',
+        teamId: ids.north,
+        alias: '新北岸旧称',
+        crestId: 'incoming-alias-crest',
+        createdAt: '2024-01-02T00:00:00.000Z',
+      },
+    ];
+    incoming.crestFiles = [
+      { id: 'incoming-crest', dataUrl: CREST_DATA_URL },
+      { id: 'incoming-alias-crest', dataUrl: CREST_DATA_URL },
+    ];
+
+    const outcome = mergeBackup(current, incoming);
+    expect(outcome.warnings.some((warning) => warning.includes('球队 ID 冲突'))).toBe(true);
+    const newTeam = outcome.state.teams.find((team) => team.name === '新北岸联');
+    const newAlias = outcome.state.teamAliases.find((alias) => alias.alias === '新北岸旧称');
+    expect(newTeam?.id).not.toBe(ids.north);
+    expect(newTeam?.crestId).toBeTruthy();
+    expect(newTeam?.crestId).not.toBe('incoming-crest');
+    expect(newAlias?.teamId).toBe(newTeam?.id);
+    expect(newAlias?.crestId).toBeTruthy();
+    expect(newAlias?.crestId).not.toBe('incoming-alias-crest');
+    expect(outcome.crestFiles.map((file) => file.id).sort()).toEqual(
+      [newTeam!.crestId!, newAlias!.crestId!].sort(),
+    );
+    expect(outcome.crestFiles.every((file) => file.dataUrl === CREST_DATA_URL)).toBe(true);
+    expect(outcome.state.matches.find((match) => match.id === 'match-export-1')?.homeTeamId).toBe(
+      newTeam?.id,
+    );
+  });
+
+  it('keeps an existing team crest when merging a matching imported team', () => {
+    const base = makeState({
+      matches: [makeMatch({ id: 'current', date: '2025-01-01' })],
+    });
+    const current = {
+      ...base,
+      teams: base.teams.map((team) =>
+        team.id === ids.north ? { ...team, crestId: 'current-crest' } : team,
+      ),
+    };
+    const incoming = makeBundle();
+    incoming.data.teams = incoming.data.teams.map((team) =>
+      team.id === ids.north ? { ...team, crestId: 'incoming-crest' } : team,
+    );
+    incoming.crestFiles = [{ id: 'incoming-crest', dataUrl: CREST_DATA_URL }];
+
+    const outcome = mergeBackup(current, incoming);
+    expect(outcome.state.teams.find((team) => team.id === ids.north)?.crestId).toBe('current-crest');
+    expect(outcome.crestFiles).toEqual([]);
   });
 
   it('skips existing match ids and photo id conflicts', () => {
@@ -398,6 +526,29 @@ describe('replaceFromBackup and export', () => {
     expect(state.settings.backupReminderDays).toBe(14);
   });
 
+  it('keeps team and alias crest references when replacing from a backup', () => {
+    const bundle = makeBundle();
+    bundle.data.teams = bundle.data.teams.map((team, index) =>
+      index === 0 ? { ...team, crestId: 'crest-current' } : team,
+    );
+    bundle.data.teamAliases = [
+      {
+        id: 'alias-north-old',
+        teamId: ids.north,
+        alias: '北岸旧称',
+        crestId: 'crest-old',
+        createdAt: '2024-01-02T00:00:00.000Z',
+      },
+    ];
+    bundle.crestFiles = [
+      { id: 'crest-current', dataUrl: CREST_DATA_URL },
+      { id: 'crest-old', dataUrl: CREST_DATA_URL },
+    ];
+    const state = replaceFromBackup(bundle);
+    expect(state.teams.find((team) => team.id === ids.north)?.crestId).toBe('crest-current');
+    expect(state.teamAliases[0].crestId).toBe('crest-old');
+  });
+
   it('builds a self-contained bundle for matches without photos', async () => {
     const aliases = [
       {
@@ -408,12 +559,14 @@ describe('replaceFromBackup and export', () => {
       },
     ];
     const state = makeState({ teamAliases: aliases });
-    const { bundle, missingPhotos } = await buildBackupBundle(state);
+    const { bundle, missingPhotos, missingCrests } = await buildBackupBundle(state);
     expect(bundle.app).toBe('kantai-notes');
     expect(bundle.version).toBe(1);
     expect(bundle.photoFiles).toEqual([]);
+    expect(bundle.crestFiles).toEqual([]);
     expect(bundle.data.teamAliases).toEqual(aliases);
     expect(missingPhotos).toBe(0);
+    expect(missingCrests).toBe(0);
     expect(validateBackupObject(bundle).errors).toEqual([]);
   });
 });

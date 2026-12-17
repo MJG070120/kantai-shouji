@@ -3,11 +3,15 @@ import {
   addTeamAlias,
   awayTeamDisplayName,
   backfillTeamNameSnapshots,
+  collectCrestIds,
   findTeamByNameOrAlias,
+  getMatchTeamIdentity,
   homeTeamDisplayName,
   mergeTeams,
   removeTeamAlias,
   resolveExistingTeam,
+  setTeamAliasCrest,
+  setTeamCrest,
   supportedTeamDisplayName,
   teamAliasesFor,
   teamMatchCount,
@@ -126,12 +130,14 @@ describe('mergeTeams', () => {
       id: 'alias-north-old',
       teamId: ids.north,
       alias: '北岸旧称',
+      crestId: 'crest-alias-north-old',
       createdAt: '2024-01-02T00:00:00.000Z',
     },
     {
       id: 'alias-west-old',
       teamId: ids.west,
       alias: '西城旧名',
+      crestId: 'crest-alias-west-old',
       createdAt: '2024-01-03T00:00:00.000Z',
     },
   ];
@@ -219,5 +225,91 @@ describe('mergeTeams', () => {
     const aliases = merged.teamAliases.filter((alias) => alias.alias === '西城旧名');
     expect(aliases).toHaveLength(1);
     expect(aliases[0].teamId).toBe(ids.north);
+  });
+
+  it('transfers the source team crest to its new alias and keeps alias crests', () => {
+    const withCrests = setTeamCrest(
+      setTeamCrest(state, ids.north, 'crest-north-current'),
+      ids.west,
+      'crest-west-current',
+    );
+    const merged = mergeTeams(withCrests, ids.west, ids.north);
+    expect(merged.teams.find((team) => team.id === ids.north)?.crestId).toBe('crest-north-current');
+    expect(merged.teamAliases.find((alias) => alias.alias === '西城联')?.crestId).toBe(
+      'crest-west-current',
+    );
+    expect(merged.teamAliases.find((alias) => alias.alias === '西城旧名')?.crestId).toBe(
+      'crest-alias-west-old',
+    );
+    expect(merged.teamAliases.find((alias) => alias.alias === '北岸旧称')?.crestId).toBe(
+      'crest-alias-north-old',
+    );
+  });
+});
+
+describe('team crests', () => {
+  it('shows an alias crest for a historical match name and falls back to the current crest', () => {
+    let state = makeState({
+      matches: [
+        makeMatch({
+          id: 'historical',
+          date: '2025-01-01',
+          homeTeamId: ids.north,
+          awayTeamId: ids.pine,
+          homeTeamName: '北岸旧称',
+          awayTeamName: '松林竞技',
+        }),
+        makeMatch({
+          id: 'current',
+          date: '2025-02-01',
+          homeTeamId: ids.north,
+          awayTeamId: ids.pine,
+          homeTeamName: '北岸联',
+          awayTeamName: '松林竞技',
+        }),
+      ],
+    });
+    state = setTeamCrest(state, ids.north, 'crest-current');
+    state = addTeamAlias(state, ids.north, '北岸旧称');
+    const aliasId = state.teamAliases.find((alias) => alias.alias === '北岸旧称')!.id;
+    state = setTeamAliasCrest(state, aliasId, 'crest-old');
+
+    const historical = getMatchTeamIdentity(state, state.matches[0], 'home');
+    expect(historical).toMatchObject({
+      canonicalName: '北岸联',
+      displayName: '北岸旧称',
+      crestId: 'crest-old',
+      alias: { id: aliasId },
+    });
+    const current = getMatchTeamIdentity(state, state.matches[1], 'home');
+    expect(current.crestId).toBe('crest-current');
+    expect(current.alias).toBeUndefined();
+
+    const aliasWithoutCrest = setTeamAliasCrest(state, aliasId, undefined);
+    expect(aliasWithoutCrest.teamAliases.find((alias) => alias.id === aliasId)?.crestId).toBeUndefined();
+    expect(
+      getMatchTeamIdentity(aliasWithoutCrest, aliasWithoutCrest.matches[0], 'home').crestId,
+    ).toBe('crest-current');
+  });
+
+  it('sets and clears crest ids while collecting unique referenced crests', () => {
+    let state = makeState({
+      matches: [makeMatch({ id: 'm', homeTeamId: ids.north, awayTeamId: ids.pine })],
+      teamAliases: [
+        {
+          id: 'alias-old',
+          teamId: ids.north,
+          alias: '北岸旧称',
+          createdAt: '2024-01-02T00:00:00.000Z',
+        },
+      ],
+    });
+    state = setTeamCrest(state, ids.north, 'crest-team');
+    state = setTeamAliasCrest(state, 'alias-old', 'crest-alias');
+    expect(collectCrestIds(state)).toEqual(new Set(['crest-team', 'crest-alias']));
+    const cleared = setTeamCrest(setTeamAliasCrest(state, 'alias-old', undefined), ids.north, undefined);
+    expect(cleared.teams.find((team) => team.id === ids.north)?.crestId).toBeUndefined();
+    expect(cleared.teamAliases.find((alias) => alias.id === 'alias-old')?.crestId).toBeUndefined();
+    expect(collectCrestIds(cleared).size).toBe(0);
   });
 });

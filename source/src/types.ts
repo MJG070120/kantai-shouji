@@ -16,6 +16,8 @@ export type EventType =
 export interface Team {
   id: ID;
   name: string;
+  /** 当前队徽的 blob ID；旧版数据可以没有。 */
+  crestId?: ID;
   createdAt: string;
 }
 
@@ -23,6 +25,8 @@ export interface TeamAlias {
   id: ID;
   teamId: ID;
   alias: string;
+  /** 曾用队徽的 blob ID；缺省时显示球队当前队徽。 */
+  crestId?: ID;
   createdAt: string;
 }
 
@@ -179,4 +183,6 @@ export interface BackupBundle {
     settings: AppSettings;
   };
   photoFiles: { id: string; dataUrl: string }[];
+  /** 球队当前队徽与曾用队徽的图片数据；旧备份可能没有该字段。 */
+  crestFiles: { id: string; dataUrl: string }[];
 }

@@ -1,11 +1,13 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeftRight,
   ArrowRight,
   Check,
+  ImagePlus,
   Plus,
   Search,
+  Trash2,
   TriangleAlert,
   Users,
   X,
@@ -16,12 +18,17 @@ import {
   addTeamAlias,
   mergeTeams,
   removeTeamAlias,
+  setTeamAliasCrest,
+  setTeamCrest,
   teamAliasesFor,
   teamMatchCount,
   validateNewTeamAlias,
   validateTeamMerge,
 } from '../lib/teams';
-import { normalizeName } from '../lib/utils';
+import { CREST_MAX_INPUT_BYTES } from '../lib/constants';
+import { processCrestImage } from '../lib/photos';
+import { putCrestBlob } from '../lib/db';
+import { newId, normalizeName } from '../lib/utils';
 import {
   Alert,
   ConfirmDialog,
@@ -29,13 +36,25 @@ import {
   FieldError,
   Modal,
   PageHeader,
+  Spinner,
 } from '../components/ui';
-import { TeamMonogram } from '../components/TeamMonogram';
+import { TeamCrest } from '../components/TeamCrest';
 
 interface AliasRemovalTarget {
   id: string;
   alias: string;
   teamName: string;
+}
+
+type CrestTarget =
+  | { kind: 'team'; teamId: string }
+  | { kind: 'alias'; teamId: string; aliasId: string };
+
+interface PendingCrest {
+  blob: Blob;
+  previewUrl: string;
+  width: number;
+  height: number;
 }
 
 export function TeamsPage() {
@@ -54,6 +73,17 @@ export function TeamsPage() {
   const [mergeError, setMergeError] = useState<string | null>(null);
 
   const [removingAlias, setRemovingAlias] = useState<AliasRemovalTarget | null>(null);
+
+  const [crestTarget, setCrestTarget] = useState<CrestTarget | null>(null);
+  const [crestPending, setCrestPending] = useState<PendingCrest | null>(null);
+  const [crestError, setCrestError] = useState<string | null>(null);
+  const [crestBusy, setCrestBusy] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (crestPending) URL.revokeObjectURL(crestPending.previewUrl);
+    };
+  }, [crestPending]);
 
   const teams = useMemo(
     () =>
@@ -94,6 +124,18 @@ export function TeamsPage() {
   );
   const mergeSourceCount = mergeSource ? teamMatchCount(state, mergeSource.id) : 0;
   const mergeTargetCount = mergeTarget ? teamMatchCount(state, mergeTarget.id) : 0;
+  const crestTeam = crestTarget
+    ? state.teams.find((team) => team.id === crestTarget.teamId)
+    : undefined;
+  const crestAlias =
+    crestTarget?.kind === 'alias'
+      ? state.teamAliases.find((alias) => alias.id === crestTarget.aliasId)
+      : undefined;
+  const crestOwnId = crestTarget?.kind === 'alias' ? crestAlias?.crestId : crestTeam?.crestId;
+  const crestPreviewId =
+    crestTarget?.kind === 'alias' ? crestAlias?.crestId || crestTeam?.crestId : crestTeam?.crestId;
+  const crestLabel = crestAlias?.alias || crestTeam?.name || '球队';
+  const crestMaxMb = Math.round(CREST_MAX_INPUT_BYTES / 1024 / 1024);
 
   const openAliasModal = (teamId: string) => {
     setAliasTeamId(teamId);
@@ -135,6 +177,91 @@ export function TeamsPage() {
     setRemovingAlias(null);
   };
 
+  const openCrestModal = (target: CrestTarget) => {
+    setCrestTarget(target);
+    setCrestPending(null);
+    setCrestError(null);
+    setCrestBusy(false);
+    setMessage(null);
+  };
+
+  const resetCrestModal = () => {
+    setCrestTarget(null);
+    setCrestPending(null);
+    setCrestError(null);
+    setCrestBusy(false);
+  };
+
+  const requestCloseCrestModal = () => {
+    if (crestBusy) return;
+    resetCrestModal();
+  };
+
+  const handleCrestFile = async (file: File) => {
+    setCrestError(null);
+    setCrestBusy(true);
+    try {
+      const processed = await processCrestImage(file);
+      setCrestPending({
+        ...processed,
+        previewUrl: URL.createObjectURL(processed.blob),
+      });
+    } catch (error) {
+      setCrestError(error instanceof Error ? error.message : '无法处理这张图片');
+    } finally {
+      setCrestBusy(false);
+    }
+  };
+
+  const handleSaveCrest = async () => {
+    if (!crestTarget || !crestPending || !crestTeam) return;
+    const target = crestTarget;
+    const teamName = crestTeam.name;
+    const aliasName = crestAlias?.alias;
+    setCrestBusy(true);
+    setCrestError(null);
+    try {
+      const crestId = newId();
+      await putCrestBlob(crestId, crestPending.blob);
+      setState((prev) =>
+        target.kind === 'team'
+          ? setTeamCrest(prev, target.teamId, crestId)
+          : setTeamAliasCrest(prev, target.aliasId, crestId),
+      );
+      setMessage({
+        tone: 'success',
+        text:
+          target.kind === 'team'
+            ? `已为「${teamName}」保存队徽。`
+            : `已为曾用名「${aliasName}」保存曾用队徽。`,
+      });
+      resetCrestModal();
+    } catch (error) {
+      setCrestError(error instanceof Error ? `保存队徽失败：${error.message}` : '保存队徽失败，请重试');
+      setCrestBusy(false);
+    }
+  };
+
+  const handleRemoveCrest = () => {
+    if (!crestTarget || !crestOwnId) return;
+    const target = crestTarget;
+    const teamName = crestTeam?.name;
+    const aliasName = crestAlias?.alias;
+    setState((prev) =>
+      target.kind === 'team'
+        ? setTeamCrest(prev, target.teamId, undefined)
+        : setTeamAliasCrest(prev, target.aliasId, undefined),
+    );
+    setMessage({
+      tone: 'success',
+      text:
+        target.kind === 'team'
+          ? `已移除「${teamName}」的当前队徽。`
+          : `已移除曾用名「${aliasName}」的曾用队徽，比赛会回退显示球队当前队徽。`,
+    });
+    resetCrestModal();
+  };
+
   const openMergeModal = () => {
     setMergeSourceId('');
     setMergeTargetId('');
@@ -171,7 +298,7 @@ export function TeamsPage() {
         backLabel="返回设置"
         eyebrow="TEAM IDENTITIES"
         title="球队名称"
-        description="同一支球队在不同年份可能使用不同名字。合并球队或添加曾用名后，统计、筛选和球队数会按同一个身份计算；每场比赛仍保留当时记录的队名。"
+        description="同一支球队在不同年份可能使用不同名字和队徽。合并球队或添加曾用名后，统计、筛选和球队数会按同一个身份计算；每场比赛仍保留当时记录的队名和对应队徽。"
         actions={
           teams.length >= 2 ? (
             <button type="button" onClick={openMergeModal} className="btn-primary">
@@ -219,6 +346,7 @@ export function TeamsPage() {
         <span className="font-medium">怎么使用？</span>{' '}
         如果过去两支“球队”其实是同一支球队在不同年份的名称，用「合并球队」把它们并成一个统计身份。
         合并后，旧名称会变成曾用名；以后在比赛里输入旧名称，也会自动归入保留的球队。
+        每支球队和每个曾用名都可以上传自己的队徽，比赛比分会按当时记录的名称显示对应队徽。
       </Alert>
 
       {teams.length > 0 ? (
@@ -277,7 +405,12 @@ export function TeamsPage() {
             <article key={team.id} className="card p-5 sm:p-6">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex min-w-0 items-start gap-3">
-                  <TeamMonogram name={team.name} size="lg" />
+                  <TeamCrest
+                    crestId={team.crestId}
+                    fallbackName={team.name}
+                    label={team.name}
+                    size="lg"
+                  />
                   <div className="min-w-0">
                     <h2 className="break-words font-display text-2xl font-semibold leading-tight text-ink">
                       {team.name}
@@ -287,28 +420,59 @@ export function TeamsPage() {
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => openAliasModal(team.id)}
-                  aria-label={`为 ${team.name} 添加曾用名`}
-                  className="btn-secondary shrink-0 px-3 py-1.5 text-[11px]"
-                >
-                  <Plus size={13} aria-hidden />
-                  曾用名
-                </button>
+                <div className="flex shrink-0 flex-col gap-1.5 sm:flex-row">
+                  <button
+                    type="button"
+                    onClick={() => openCrestModal({ kind: 'team', teamId: team.id })}
+                    aria-label={`为 ${team.name} 设置队徽`}
+                    className="btn-secondary px-3 py-1.5 text-[11px]"
+                  >
+                    <ImagePlus size={13} aria-hidden />
+                    队徽
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openAliasModal(team.id)}
+                    aria-label={`为 ${team.name} 添加曾用名`}
+                    className="btn-secondary px-3 py-1.5 text-[11px]"
+                  >
+                    <Plus size={13} aria-hidden />
+                    曾用名
+                  </button>
+                </div>
               </div>
               <div className="mt-4 border-t border-dashed border-line/80 pt-4">
                 <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
                   曾用名
                 </p>
                 {aliases.length > 0 ? (
-                  <div className="flex flex-wrap gap-2">
+                  <div className="space-y-2">
                     {aliases.map((alias) => (
-                      <span
+                      <div
                         key={alias.id}
-                        className="inline-flex items-center gap-1 rounded-full border border-amber/25 bg-amber-soft/55 py-1 pl-2.5 pr-1 text-[11px] text-[#734a1e]"
+                        className="flex items-center gap-2 rounded-2xl border border-amber/20 bg-amber-soft/25 px-2.5 py-2"
                       >
-                        {alias.alias}
+                        <TeamCrest
+                          crestId={alias.crestId || team.crestId}
+                          fallbackName={team.name}
+                          label={alias.alias}
+                          size="sm"
+                        />
+                        <span className="min-w-0 flex-1 truncate text-xs font-medium text-[#734a1e]">
+                          {alias.alias}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openCrestModal({ kind: 'alias', teamId: team.id, aliasId: alias.id })
+                          }
+                          aria-label={`为 ${team.name} 的曾用名 ${alias.alias} 设置队徽`}
+                          title="设置曾用队徽"
+                          className="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-[10px] font-medium text-forest transition hover:bg-white/70"
+                        >
+                          <ImagePlus size={11} aria-hidden />
+                          {alias.crestId ? '换队徽' : '队徽'}
+                        </button>
                         <button
                           type="button"
                           onClick={() =>
@@ -320,14 +484,15 @@ export function TeamsPage() {
                         >
                           <X size={11} aria-hidden />
                         </button>
-                      </span>
+                      </div>
                     ))}
                   </div>
                 ) : (
                   <p className="text-xs leading-5 text-muted">还没有曾用名。</p>
                 )}
                 <p className="mt-3 text-[11px] leading-5 text-muted">
-                  以后录入比赛时输入曾用名，会自动归入这支球队；已有比赛仍显示当时记录的队名。
+                  以后录入比赛时输入曾用名，会自动归入这支球队；已有比赛仍显示当时记录的队名，
+                  并优先显示曾用队徽（未设置时沿用当前队徽）。
                 </p>
               </div>
             </article>
@@ -374,6 +539,117 @@ export function TeamsPage() {
             以后在比赛里输入这个名称，会自动归入「{aliasTeam?.name}」。曾用名不会改变已有比赛上记录的队名。
           </p>
         </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(crestTarget)}
+        onClose={requestCloseCrestModal}
+        title={crestTarget?.kind === 'alias' ? '曾用队徽' : '球队队徽'}
+        description={
+          crestTarget?.kind === 'alias'
+            ? `为曾用名「${crestAlias?.alias || ''}」设置旧队徽。用这个名称记录的比赛会优先显示它；不设置时沿用「${crestTeam?.name || ''}」的当前队徽。`
+            : `为「${crestTeam?.name || ''}」设置当前队徽，会显示在比分牌、比赛卡片和球队页面中。`
+        }
+        size="md"
+        footer={
+          crestTarget ? (
+            <>
+              {crestOwnId ? (
+                <button
+                  type="button"
+                  className="btn-ghost mr-auto text-danger hover:bg-danger/5"
+                  onClick={handleRemoveCrest}
+                  disabled={crestBusy}
+                >
+                  <Trash2 size={14} aria-hidden />
+                  移除队徽
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={requestCloseCrestModal}
+                disabled={crestBusy}
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                form="team-crest-form"
+                className="btn-primary"
+                disabled={!crestPending || crestBusy}
+              >
+                {crestBusy ? <Spinner /> : <ImagePlus size={15} aria-hidden />}
+                {crestBusy ? '正在保存…' : '保存队徽'}
+              </button>
+            </>
+          ) : null
+        }
+      >
+        {crestTarget && crestTeam ? (
+          <form
+            id="team-crest-form"
+            className="space-y-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void handleSaveCrest();
+            }}
+          >
+            <div className="flex flex-col items-center gap-3 rounded-3xl border border-dashed border-line bg-paper/30 px-4 py-6 text-center">
+              <TeamCrest
+                crestId={crestPreviewId}
+                previewUrl={crestPending?.previewUrl}
+                fallbackName={crestTeam.name}
+                label={crestLabel}
+                size="xl"
+              />
+              <div>
+                <p className="text-sm font-medium text-ink">{crestLabel}</p>
+                <p className="mt-1 text-[11px] leading-5 text-muted">
+                  {crestPending
+                    ? '新队徽预览，保存后生效。'
+                    : crestTarget.kind === 'alias' && !crestAlias?.crestId
+                      ? crestTeam.crestId
+                        ? '尚未设置曾用队徽，当前显示球队当前队徽。'
+                        : '尚未设置曾用队徽。'
+                      : crestOwnId
+                        ? '当前队徽'
+                        : '尚未设置队徽。'}
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <input
+                id="crest-file-input"
+                type="file"
+                accept="image/*"
+                className="sr-only"
+                disabled={crestBusy}
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) void handleCrestFile(file);
+                  event.target.value = '';
+                }}
+              />
+              <label
+                htmlFor="crest-file-input"
+                className={`btn-secondary inline-flex cursor-pointer px-4 py-2.5 ${
+                  crestBusy ? 'pointer-events-none opacity-60' : ''
+                }`}
+              >
+                {crestBusy ? <Spinner /> : <ImagePlus size={15} aria-hidden />}
+                {crestBusy ? '正在处理图片…' : crestPending || crestOwnId ? '更换图片' : '选择图片'}
+              </label>
+              <p className="mt-2 text-[11px] leading-5 text-muted">
+                支持 PNG、JPG、WebP、SVG 等图片，单张不超过 {crestMaxMb}MB。
+                会自动压缩到 512px 内并保留透明背景，建议使用透明底 PNG；图片只保存在当前浏览器。
+              </p>
+            </div>
+
+            {crestError ? <Alert tone="danger">{crestError}</Alert> : null}
+          </form>
+        ) : null}
       </Modal>
 
       <Modal
@@ -461,6 +737,9 @@ export function TeamsPage() {
                 「{mergeSource.name}」以及它的 {teamAliasesFor(state, mergeSource.id).length} 个曾用名会成为「
                 {mergeTarget.name}」的曾用名；历史比赛仍显示当时记录的队名。
               </p>
+              {mergeSource.crestId || teamAliasesFor(state, mergeSource.id).some((alias) => alias.crestId) ? (
+                <p className="mt-1">被合并球队的队徽会保留为对应曾用名的曾用队徽，不会被丢弃。</p>
+              ) : null}
             </div>
           ) : null}
         </div>

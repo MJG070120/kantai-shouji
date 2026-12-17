@@ -10,7 +10,7 @@ import {
   type SetStateAction,
 } from 'react';
 import type { AppState } from '../types';
-import { loadState, prunePhotoBlobs, saveState } from '../lib/db';
+import { loadState, pruneCrestBlobs, prunePhotoBlobs, saveState } from '../lib/db';
 import { createDefaultState, DEFAULT_SETTINGS } from '../lib/defaults';
 import { backfillTeamNameSnapshots } from '../lib/teams';
 
@@ -90,6 +90,14 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       for (const photo of match.photos) keep.add(photo.id);
     }
     prunePhotoBlobs(keep).catch(() => undefined);
+    const keepCrests = new Set<string>();
+    for (const team of state.teams) {
+      if (team.crestId) keepCrests.add(team.crestId);
+    }
+    for (const alias of state.teamAliases) {
+      if (alias.crestId) keepCrests.add(alias.crestId);
+    }
+    pruneCrestBlobs(keepCrests).catch(() => undefined);
   }, [state]);
 
   const value = useMemo<AppStoreValue | null>(() => {

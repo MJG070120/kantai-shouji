@@ -30,6 +30,7 @@ import {
 import {
   clearAllData,
   getStorageEstimate,
+  putCrestBlobs,
   putPhotoBlobs,
 } from '../lib/db';
 import { createDefaultState } from '../lib/defaults';
@@ -127,17 +128,20 @@ export function SettingsPage() {
     setExportingJson(true);
     setActionMessage(null);
     try {
-      const { bundle, missingPhotos } = await buildBackupBundle(state);
+      const { bundle, missingPhotos, missingCrests } = await buildBackupBundle(state);
       const blob = new Blob([JSON.stringify(bundle, null, 2)], {
         type: 'application/json;charset=utf-8',
       });
       downloadBlob(`看台手记-备份-${fileStamp()}.json`, blob);
       updateSettings({ lastBackupAt: nowIso() });
+      const missingParts: string[] = [];
+      if (missingPhotos > 0) missingParts.push(`${missingPhotos} 张照片`);
+      if (missingCrests > 0) missingParts.push(`${missingCrests} 个队徽`);
       setActionMessage({
-        tone: missingPhotos > 0 ? 'warning' : 'success',
+        tone: missingParts.length > 0 ? 'warning' : 'success',
         text:
-          missingPhotos > 0
-            ? `JSON 已导出，但有 ${missingPhotos} 张照片的本地文件缺失，未包含在备份中。`
+          missingParts.length > 0
+            ? `JSON 已导出，但有 ${missingParts.join('、')}的本地文件缺失，未包含在备份中。`
             : `JSON 备份已导出：${state.matches.length} 场比赛，${photoCount} 张照片。`,
       });
     } catch (error) {
@@ -221,6 +225,11 @@ export function SettingsPage() {
           blob: dataUrlToBlob(file.dataUrl),
         }));
         await putPhotoBlobs(blobs);
+        const crestBlobs = importBundle.crestFiles.map((file) => ({
+          id: file.id,
+          blob: dataUrlToBlob(file.dataUrl),
+        }));
+        await putCrestBlobs(crestBlobs);
         setState(replaceFromBackup(importBundle));
         setActionMessage({
           tone: 'success',
@@ -238,6 +247,11 @@ export function SettingsPage() {
           .filter((file) => acceptedPhotoIds.has(file.id))
           .map((file) => ({ id: file.id, blob: dataUrlToBlob(file.dataUrl) }));
         await putPhotoBlobs(blobs);
+        const crestBlobs = outcome.crestFiles.map((file) => ({
+          id: file.id,
+          blob: dataUrlToBlob(file.dataUrl),
+        }));
+        await putCrestBlobs(crestBlobs);
         setState(outcome.state);
         setActionMessage({
           tone: 'success',
@@ -443,11 +457,11 @@ export function SettingsPage() {
           <SettingsSection
             icon={Users}
             title="球队名称"
-            description="同一支球队在不同年份可能使用不同名字。"
+            description="同一支球队在不同年份可能使用不同名字，也可能使用不同队徽。"
           >
             <p className="text-sm leading-6 text-ink-soft">
               合并球队或添加曾用名后，统计、筛选和独立球队数会按同一个球队身份计算；
-              每场比赛仍保留当时记录的队名。
+              每场比赛仍保留当时记录的队名，并可展示对应的球队队徽或曾用队徽。
             </p>
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line/70 bg-paper/30 px-4 py-3.5">
               <p className="text-xs text-muted">
@@ -646,13 +660,14 @@ export function SettingsPage() {
                 </span>
               </Alert>
             ) : null}
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
               {[
                 ['比赛', importBundle.data.matches.length],
                 ['球队', importBundle.data.teams.length],
                 ['赛事', importBundle.data.competitions.length],
                 ['球场', importBundle.data.venues.length],
                 ['照片', importBundle.photoFiles.length],
+                ['队徽', importBundle.crestFiles.length],
               ].map(([label, value]) => (
                 <div key={label} className="rounded-2xl bg-paper/35 px-3 py-3 text-center">
                   <p className="font-display text-2xl font-semibold leading-none text-ink">{value}</p>

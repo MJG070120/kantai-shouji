@@ -1,4 +1,7 @@
 import {
+  CREST_MAX_DIMENSION,
+  CREST_MAX_INPUT_BYTES,
+  CREST_WEBP_QUALITY,
   PHOTO_JPEG_QUALITY,
   PHOTO_MAX_DIMENSION,
   PHOTO_MAX_INPUT_BYTES,
@@ -91,6 +94,51 @@ export async function processImage(file: File): Promise<ProcessedImage> {
   }
 }
 
+function encodeCanvas(canvas: HTMLCanvasElement, type: string, quality: number): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => resolve(blob), type, quality);
+  });
+}
+
+/**
+ * 处理队徽/曾用队徽图片：
+ *  - 最长边压到 512px 内，保留原始宽高比和透明背景
+ *  - 优先编码为 WebP，不支持时回退 PNG
+ *  - 重新绘制会去掉 EXIF/GPS 等元数据
+ */
+export async function processCrestImage(file: File): Promise<ProcessedImage> {
+  if (!isProbablyImage(file)) {
+    throw new Error(`“${file.name}”不是图片文件`);
+  }
+  if (file.size > CREST_MAX_INPUT_BYTES) {
+    throw new Error(`“${file.name}”超过 10MB，请先压缩后再上传`);
+  }
+  const decoded = await decodeImage(file);
+  try {
+    if (!decoded.width || !decoded.height) throw new Error('图片尺寸无效');
+    const scale = Math.min(1, CREST_MAX_DIMENSION / Math.max(decoded.width, decoded.height));
+    const width = Math.max(1, Math.round(decoded.width * scale));
+    const height = Math.max(1, Math.round(decoded.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('当前浏览器无法处理图片');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.clearRect(0, 0, width, height);
+    ctx.drawImage(decoded.source, 0, 0, width, height);
+    let blob = await encodeCanvas(canvas, 'image/webp', CREST_WEBP_QUALITY);
+    if (!blob || blob.type !== 'image/webp') {
+      blob = await encodeCanvas(canvas, 'image/png', 1);
+    }
+    if (!blob) throw new Error('队徽图片编码失败');
+    return { blob, width, height };
+  } finally {
+    decoded.close?.();
+  }
+}
+
 export function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -104,14 +152,14 @@ const DATA_URL_PATTERN = /^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s
 
 export function dataUrlToBlob(dataUrl: string): Blob {
   const match = DATA_URL_PATTERN.exec(dataUrl);
-  if (!match) throw new Error('照片数据不是有效的图片 Data URL');
+  if (!match) throw new Error('图片数据不是有效的 Data URL');
   const mime = match[1].toLowerCase();
   const cleaned = match[2].replace(/\s/g, '');
   let binary: string;
   try {
     binary = atob(cleaned);
   } catch {
-    throw new Error('照片数据的 Base64 编码损坏');
+    throw new Error('图片数据的 Base64 编码损坏');
   }
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);

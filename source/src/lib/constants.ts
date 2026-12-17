@@ -78,3 +78,6 @@ export const PHOTO_ACCEPT = 'image/*';
 export const PHOTO_MAX_INPUT_BYTES = 25 * 1024 * 1024;
 export const PHOTO_MAX_DIMENSION = 2000;
 export const PHOTO_JPEG_QUALITY = 0.86;
+export const CREST_MAX_INPUT_BYTES = 10 * 1024 * 1024;
+export const CREST_MAX_DIMENSION = 512;
+export const CREST_WEBP_QUALITY = 0.92;

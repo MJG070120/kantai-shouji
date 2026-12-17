@@ -34,7 +34,7 @@ import {
 } from './domain';
 import { pruneOrphanEntities } from './matchForm';
 import { blobToDataUrl, dataUrlToBlob } from './photos';
-import { getPhotoBlob } from './db';
+import { getCrestBlob, getPhotoBlob } from './db';
 import {
   centsToInput,
   formatEventMinute,
@@ -48,6 +48,7 @@ import { validateEvent } from './validation';
 import {
   awayTeamDisplayName,
   backfillTeamNameSnapshots,
+  collectCrestIds,
   homeTeamDisplayName,
   supportedTeamDisplayName,
 } from './teams';
@@ -61,6 +62,7 @@ export interface BackupCounts {
   venues: number;
   photos: number;
   photoFiles: number;
+  crestFiles: number;
 }
 
 export interface BackupValidationResult {
@@ -75,6 +77,8 @@ export interface MergeOutcome {
   addedMatches: number;
   skippedMatches: number;
   warnings: string[];
+  /** 合并时为导入队徽生成的（或重映射后的）图片数据，需要写入本地 blob 存储。 */
+  crestFiles: { id: string; dataUrl: string }[];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -215,6 +219,9 @@ export function validateBackupObject(raw: unknown): BackupValidationResult {
     pushError('data.teamAliases：应为数组');
   }
   if (!Array.isArray(raw.photoFiles)) pushError('photoFiles：应为数组');
+  if (raw.crestFiles !== undefined && !Array.isArray(raw.crestFiles)) {
+    pushError('crestFiles：应为数组');
+  }
   if (errors.length > 0) {
     return { bundle: null, errors, warnings, counts: null };
   }
@@ -232,12 +239,20 @@ export function validateBackupObject(raw: unknown): BackupValidationResult {
     if (!isNonEmptyString(item.id)) pushError(`${path}.id：应为非空字符串`);
     if (!isNonEmptyString(item.name)) pushError(`${path}.name：应为非空字符串`);
     if (!isIsoLike(item.createdAt)) pushError(`${path}.createdAt：应为日期时间`);
+    const crestIdRaw = readOptionalString(item, 'crestId', path, errors);
+    const crestId = crestIdRaw?.trim();
+    if (crestIdRaw !== undefined && !crestId) pushError(`${path}.crestId：应为非空字符串`);
     if (isNonEmptyString(item.id)) {
       if (teamIds.has(item.id)) pushError(`${path}.id：球队 ID 重复`);
       teamIds.add(item.id);
     }
     if (isNonEmptyString(item.id) && isNonEmptyString(item.name) && isIsoLike(item.createdAt)) {
-      teams.push({ id: item.id, name: item.name, createdAt: item.createdAt });
+      teams.push({
+        id: item.id,
+        name: item.name,
+        ...(crestId ? { crestId } : {}),
+        createdAt: item.createdAt,
+      });
     }
   }
 
@@ -260,6 +275,9 @@ export function validateBackupObject(raw: unknown): BackupValidationResult {
         pushError(`${path}.alias：应为 1–100 字的曾用名`);
       }
       if (!isIsoLike(item.createdAt)) pushError(`${path}.createdAt：应为日期时间`);
+      const crestIdRaw = readOptionalString(item, 'crestId', path, errors);
+      const crestId = crestIdRaw?.trim();
+      if (crestIdRaw !== undefined && !crestId) pushError(`${path}.crestId：应为非空字符串`);
       if (isNonEmptyString(item.id)) {
         if (teamAliasIds.has(item.id)) pushError(`${path}.id：曾用名 ID 重复`);
         teamAliasIds.add(item.id);
@@ -287,6 +305,7 @@ export function validateBackupObject(raw: unknown): BackupValidationResult {
           id: item.id,
           teamId: item.teamId,
           alias: item.alias.trim(),
+          ...(crestId ? { crestId } : {}),
           createdAt: item.createdAt,
         });
       }
@@ -373,6 +392,44 @@ export function validateBackupObject(raw: unknown): BackupValidationResult {
       continue;
     }
     photoFiles.set(item.id, item.dataUrl);
+  }
+
+  const crestFiles = new Map<string, string>();
+  if (Array.isArray(raw.crestFiles)) {
+    for (const [index, item] of (raw.crestFiles as unknown[]).entries()) {
+      const path = `crestFiles[${index}]`;
+      if (!isRecord(item) || !isNonEmptyString(item.id) || typeof item.dataUrl !== 'string') {
+        pushError(`${path}：应包含 id 和 dataUrl`);
+        continue;
+      }
+      if (crestFiles.has(item.id)) {
+        pushError(`${path}.id：队徽数据 ID 重复`);
+        continue;
+      }
+      try {
+        dataUrlToBlob(item.dataUrl);
+      } catch (error) {
+        pushError(`${path}.dataUrl：${error instanceof Error ? error.message : '图片数据损坏'}`);
+        continue;
+      }
+      crestFiles.set(item.id, item.dataUrl);
+    }
+  }
+
+  const referencedCrestIds = new Set<string>();
+  for (const [index, team] of teams.entries()) {
+    if (!team.crestId) continue;
+    referencedCrestIds.add(team.crestId);
+    if (!crestFiles.has(team.crestId)) {
+      pushError(`data.teams[${index}].crestId：crestFiles 中缺少对应的队徽数据`);
+    }
+  }
+  for (const [index, alias] of teamAliases.entries()) {
+    if (!alias.crestId) continue;
+    referencedCrestIds.add(alias.crestId);
+    if (!crestFiles.has(alias.crestId)) {
+      pushError(`data.teamAliases[${index}].crestId：crestFiles 中缺少对应的曾用队徽数据`);
+    }
   }
 
   const matches: Match[] = [];
@@ -657,6 +714,9 @@ export function validateBackupObject(raw: unknown): BackupValidationResult {
   for (const photoId of photoFiles.keys()) {
     if (!referencedPhotoIds.has(photoId)) warnings.push(`photoFiles 中有未被使用的照片数据：${photoId}`);
   }
+  for (const crestId of crestFiles.keys()) {
+    if (!referencedCrestIds.has(crestId)) warnings.push(`crestFiles 中有未被使用的队徽数据：${crestId}`);
+  }
 
   if (errors.length > 0) {
     return { bundle: null, errors, warnings, counts: null };
@@ -675,6 +735,7 @@ export function validateBackupObject(raw: unknown): BackupValidationResult {
       settings,
     },
     photoFiles: Array.from(photoFiles.entries()).map(([id, dataUrl]) => ({ id, dataUrl })),
+    crestFiles: Array.from(crestFiles.entries()).map(([id, dataUrl]) => ({ id, dataUrl })),
   };
 
   return {
@@ -688,6 +749,7 @@ export function validateBackupObject(raw: unknown): BackupValidationResult {
       venues: venues.length,
       photos: matches.reduce((sum, match) => sum + match.photos.length, 0),
       photoFiles: photoFiles.size,
+      crestFiles: crestFiles.size,
     },
   };
 }
@@ -711,8 +773,21 @@ export function parseBackupText(text: string): BackupValidationResult {
 export async function buildBackupBundle(state: AppState): Promise<{
   bundle: BackupBundle;
   missingPhotos: number;
+  missingCrests: number;
 }> {
   const photoBlobs: { id: string; dataUrl: string }[] = [];
+  const crestFiles: { id: string; dataUrl: string }[] = [];
+  const availableCrestIds = new Set<string>();
+  let missingCrests = 0;
+  for (const crestId of collectCrestIds(state)) {
+    const blob = await getCrestBlob(crestId);
+    if (!blob) {
+      missingCrests += 1;
+      continue;
+    }
+    availableCrestIds.add(crestId);
+    crestFiles.push({ id: crestId, dataUrl: await blobToDataUrl(blob) });
+  }
   const matches: Match[] = [];
   let missingPhotos = 0;
   for (const match of state.matches) {
@@ -728,21 +803,34 @@ export async function buildBackupBundle(state: AppState): Promise<{
     }
     matches.push({ ...match, photos: keptPhotos });
   }
+  const teams: Team[] = state.teams.map((team) => {
+    if (!team.crestId || availableCrestIds.has(team.crestId)) return team;
+    const copy = { ...team };
+    delete copy.crestId;
+    return copy;
+  });
+  const teamAliases: TeamAlias[] = state.teamAliases.map((alias) => {
+    if (!alias.crestId || availableCrestIds.has(alias.crestId)) return alias;
+    const copy = { ...alias };
+    delete copy.crestId;
+    return copy;
+  });
   const bundle: BackupBundle = {
     app: 'kantai-notes',
     version: DATA_VERSION,
     exportedAt: nowIso(),
     data: {
-      teams: state.teams,
-      teamAliases: state.teamAliases,
+      teams,
+      teamAliases,
       competitions: state.competitions,
       venues: state.venues,
       matches,
       settings: { ...state.settings },
     },
     photoFiles: photoBlobs,
+    crestFiles,
   };
-  return { bundle, missingPhotos };
+  return { bundle, missingPhotos, missingCrests };
 }
 
 interface EntityMergePlan {
@@ -886,6 +974,11 @@ export function mergeBackup(current: AppState, incoming: BackupBundle): MergeOut
   const warnings: string[] = [...plan.warnings];
   const currentMatchIds = new Set(current.matches.map((match) => match.id));
   const currentPhotoIds = new Set(current.matches.flatMap((match) => match.photos.map((photo) => photo.id)));
+  const currentTeamIds = new Set(current.teams.map((team) => team.id));
+  const incomingCrestIdMap = new Map<string, string>();
+  for (const file of incoming.crestFiles ?? []) {
+    incomingCrestIdMap.set(file.id, newId());
+  }
 
   const matches = [...current.matches];
   let addedMatches = 0;
@@ -917,6 +1010,23 @@ export function mergeBackup(current: AppState, incoming: BackupBundle): MergeOut
   }
 
   const canonicalTeamNameKeys = new Set(plan.teams.map((team) => normalizeName(team.name)));
+  const incomingNewCrestByFinalTeamId = new Map<string, string>();
+  for (const team of incoming.data.teams) {
+    if (!team.crestId) continue;
+    const finalId = plan.teamIdMap.get(team.id);
+    if (!finalId || currentTeamIds.has(finalId)) continue;
+    const mapped = incomingCrestIdMap.get(team.crestId);
+    if (mapped) incomingNewCrestByFinalTeamId.set(finalId, mapped);
+  }
+  const finalTeams: Team[] = plan.teams.map((team) => {
+    if (currentTeamIds.has(team.id)) return team;
+    const mapped = incomingNewCrestByFinalTeamId.get(team.id);
+    if (mapped) return { ...team, crestId: mapped };
+    if (!team.crestId) return team;
+    const copy = { ...team };
+    delete copy.crestId;
+    return copy;
+  });
   const teamAliases: TeamAlias[] = [...current.teamAliases];
   const aliasIds = new Set(teamAliases.map((alias) => alias.id));
   const seenAliasKeys = new Set(teamAliases.map((alias) => normalizeName(alias.alias)));
@@ -926,7 +1036,13 @@ export function mergeBackup(current: AppState, incoming: BackupBundle): MergeOut
     const key = normalizeName(alias.alias);
     if (!key || canonicalTeamNameKeys.has(key) || seenAliasKeys.has(key)) continue;
     const id = aliasIds.has(alias.id) ? newId() : alias.id;
-    teamAliases.push({ ...alias, id, teamId, alias: alias.alias.trim() });
+    const nextAlias: TeamAlias = { ...alias, id, teamId, alias: alias.alias.trim() };
+    if (nextAlias.crestId) {
+      const mapped = incomingCrestIdMap.get(nextAlias.crestId);
+      if (mapped) nextAlias.crestId = mapped;
+      else delete nextAlias.crestId;
+    }
+    teamAliases.push(nextAlias);
     aliasIds.add(id);
     seenAliasKeys.add(key);
   }
@@ -939,20 +1055,26 @@ export function mergeBackup(current: AppState, incoming: BackupBundle): MergeOut
     return true;
   });
 
+  const state = backfillTeamNameSnapshots(
+    pruneOrphanEntities({
+      ...current,
+      teams: finalTeams,
+      teamAliases: safeAliases,
+      competitions: plan.competitions,
+      venues: plan.venues,
+      matches,
+    }),
+  );
+  const usedCrestIds = collectCrestIds(state);
+  const crestFiles = (incoming.crestFiles ?? [])
+    .map((file) => ({ id: incomingCrestIdMap.get(file.id) || '', dataUrl: file.dataUrl }))
+    .filter((file) => file.id && usedCrestIds.has(file.id));
   return {
-    state: backfillTeamNameSnapshots(
-      pruneOrphanEntities({
-        ...current,
-        teams: plan.teams,
-        teamAliases: safeAliases,
-        competitions: plan.competitions,
-        venues: plan.venues,
-        matches,
-      }),
-    ),
+    state,
     addedMatches,
     skippedMatches,
     warnings,
+    crestFiles,
   };
 }
 

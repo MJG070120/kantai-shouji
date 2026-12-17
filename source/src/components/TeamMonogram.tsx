@@ -22,7 +22,7 @@ export function TeamMonogram({
   className,
 }: {
   name: string;
-  size?: 'sm' | 'md' | 'lg';
+  size?: 'sm' | 'md' | 'lg' | 'xl';
   className?: string;
 }) {
   const trimmed = name.trim();
@@ -37,6 +37,7 @@ export function TeamMonogram({
         size === 'sm' && 'h-7 w-7 text-[12px]',
         size === 'md' && 'h-10 w-10 text-[15px]',
         size === 'lg' && 'h-14 w-14 text-xl',
+        size === 'xl' && 'h-24 w-24 text-3xl',
         className,
       )}
     >

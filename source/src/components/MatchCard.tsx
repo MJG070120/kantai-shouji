@@ -19,24 +19,20 @@ import {
   scoreComplete,
   venueLocation,
 } from '../lib/domain';
-import {
-  awayTeamDisplayName,
-  homeTeamDisplayName,
-  supportedTeamDisplayName,
-} from '../lib/teams';
+import { getMatchTeamIdentity, supportedTeamDisplayName } from '../lib/teams';
 import { ATTENDANCE_LABELS } from '../lib/constants';
 import { formatDateShort } from '../lib/utils';
 import { ResultBadge } from './ui';
-import { TeamMonogram } from './TeamMonogram';
+import { TeamCrest } from './TeamCrest';
 
 export function MatchCard({ match }: { match: Match }) {
   const { state } = useAppStore();
-  const home = getTeam(state, match.homeTeamId);
-  const away = getTeam(state, match.awayTeamId);
-  const homeName = homeTeamDisplayName(state, match);
-  const awayName = awayTeamDisplayName(state, match);
-  const homeCanonical = home?.name || '主队';
-  const awayCanonical = away?.name || '客队';
+  const homeIdentity = getMatchTeamIdentity(state, match, 'home');
+  const awayIdentity = getMatchTeamIdentity(state, match, 'away');
+  const homeName = homeIdentity.displayName;
+  const awayName = awayIdentity.displayName;
+  const homeCanonical = homeIdentity.canonicalName;
+  const awayCanonical = awayIdentity.canonicalName;
   const homeHistorical = homeCanonical !== homeName;
   const awayHistorical = awayCanonical !== awayName;
   const venue = getVenue(state, match.venueId);
@@ -70,7 +66,11 @@ export function MatchCard({ match }: { match: Match }) {
 
         <div className="mt-6 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-3">
           <div className="flex min-w-0 flex-col items-center text-center">
-            <TeamMonogram name={homeCanonical} />
+            <TeamCrest
+              crestId={homeIdentity.crestId}
+              fallbackName={homeCanonical}
+              label={homeName || '主队'}
+            />
             <p className="mt-2.5 text-[13px] font-semibold leading-5 text-ink sm:text-sm">{homeName}</p>
             <p className="mt-0.5 text-[10px] tracking-wider text-muted">主队</p>
             {homeHistorical ? (
@@ -112,7 +112,11 @@ export function MatchCard({ match }: { match: Match }) {
             </span>
           </div>
           <div className="flex min-w-0 flex-col items-center text-center">
-            <TeamMonogram name={awayCanonical} />
+            <TeamCrest
+              crestId={awayIdentity.crestId}
+              fallbackName={awayCanonical}
+              label={awayName || '客队'}
+            />
             <p className="mt-2.5 text-[13px] font-semibold leading-5 text-ink sm:text-sm">{awayName}</p>
             <p className="mt-0.5 text-[10px] tracking-wider text-muted">客队</p>
             {awayHistorical ? (

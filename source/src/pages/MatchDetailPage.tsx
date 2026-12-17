@@ -41,6 +41,7 @@ import {
 } from '../lib/domain';
 import {
   awayTeamDisplayName,
+  getMatchTeamIdentity,
   homeTeamDisplayName,
   supportedTeamDisplayName,
 } from '../lib/teams';
@@ -59,7 +60,7 @@ import {
   ResultBadge,
   Stars,
 } from '../components/ui';
-import { TeamMonogram } from '../components/TeamMonogram';
+import { TeamCrest } from '../components/TeamCrest';
 import { PhotoGallery } from '../components/PhotoGallery';
 
 function EventGlyph({ event }: { event: MatchEvent }) {
@@ -225,12 +226,12 @@ export function MatchDetailPage() {
     );
   }
 
-  const home = getTeam(state, match.homeTeamId);
-  const away = getTeam(state, match.awayTeamId);
-  const homeCanonical = home?.name || '未知球队';
-  const awayCanonical = away?.name || '未知球队';
-  const homeName = homeTeamDisplayName(state, match);
-  const awayName = awayTeamDisplayName(state, match);
+  const homeIdentity = getMatchTeamIdentity(state, match, 'home');
+  const awayIdentity = getMatchTeamIdentity(state, match, 'away');
+  const homeCanonical = homeIdentity.canonicalName;
+  const awayCanonical = awayIdentity.canonicalName;
+  const homeName = homeIdentity.displayName;
+  const awayName = awayIdentity.displayName;
   const homeHistorical = homeName !== homeCanonical;
   const awayHistorical = awayName !== awayCanonical;
   const competition = getCompetition(state, match.competitionId);
@@ -308,7 +309,12 @@ export function MatchDetailPage() {
 
           <div className="mt-8 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-3 sm:gap-6">
             <div className="flex min-w-0 flex-col items-center text-center">
-              <TeamMonogram name={homeCanonical} size="lg" />
+              <TeamCrest
+                crestId={homeIdentity.crestId}
+                fallbackName={homeCanonical}
+                label={homeName}
+                size="lg"
+              />
               <h1 className="mt-4 max-w-full break-words font-display text-lg font-semibold leading-tight text-paper sm:text-2xl">
                 {homeName}
               </h1>
@@ -365,7 +371,12 @@ export function MatchDetailPage() {
               </div>
             </div>
             <div className="flex min-w-0 flex-col items-center text-center">
-              <TeamMonogram name={awayCanonical} size="lg" />
+              <TeamCrest
+                crestId={awayIdentity.crestId}
+                fallbackName={awayCanonical}
+                label={awayName}
+                size="lg"
+              />
               <h2 className="mt-4 max-w-full break-words font-display text-lg font-semibold leading-tight text-paper sm:text-2xl">
                 {awayName}
               </h2>
