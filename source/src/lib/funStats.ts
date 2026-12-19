@@ -17,6 +17,13 @@ export interface TeamGoalEntry {
   scoredMatches: number;
 }
 
+export interface CleanSheetEntry {
+  teamId: string;
+  name: string;
+  cleanSheets: number;
+  scoredMatches: number;
+}
+
 export interface PlayerGoalEntry {
   player: string;
   goals: number;
@@ -24,6 +31,12 @@ export interface PlayerGoalEntry {
 
 export interface PlayerCardEntry {
   player: string;
+  count: number;
+}
+
+export interface FixturePairEntry {
+  key: string;
+  label: string;
   count: number;
 }
 
@@ -48,10 +61,10 @@ export interface TicketRecord {
   cnyCents: number;
 }
 
-export interface WinStreakRecord {
+export interface StreakRecord {
   length: number;
-  start?: string;
-  end?: string;
+  start: string;
+  end: string;
 }
 
 export interface PhotoRecord {
@@ -65,19 +78,34 @@ export interface FunStats {
   averageGoalsPerScoredMatch: number | null;
   teamGoalRanking: TeamGoalEntry[];
   playerGoalRanking: PlayerGoalEntry[];
+  cleanSheetRanking: CleanSheetEntry[];
+  /** 按不区分主客场的两队组合统计观赛场次。 */
+  fixtureRanking: FixturePairEntry[];
   redCards: {
     total: number;
     yellowTotal: number;
     byPlayer: PlayerCardEntry[];
+    /** 没有填写球员姓名的红牌数量。 */
+    unnamedTotal: number;
   };
-  biggestMargin: MarginRecord | null;
-  highestScoringMatch: ScoringRecord | null;
+  /** 最大分差并列的所有比赛，日期较近的在前。 */
+  biggestMargins: MarginRecord[];
+  /** 最多进球并列的所有比赛，日期较近的在前。 */
+  highestScoringMatches: ScoringRecord[];
   /** 所有有票价的比赛，按折算人民币后从高到低排列。 */
   ticketRecords: TicketRecord[];
+  /** 折算人民币后并列最贵的所有比赛。 */
+  topTicketRecords: TicketRecord[];
+  /** 所有可折算票价合计的人民币分。 */
+  totalTicketCnyCents: number;
   /** 不在内置参考汇率表中的票价数量。 */
   unconvertedTicketCount: number;
-  mostPhotos: PhotoRecord | null;
-  longestWinStreak: WinStreakRecord;
+  /** 照片数量并列最多的所有比赛。 */
+  mostPhotosMatches: PhotoRecord[];
+  /** 最长连胜并列的所有连续段。 */
+  longestWinStreaks: StreakRecord[];
+  /** 最长不败并列的所有连续段。 */
+  longestUnbeatenStreaks: StreakRecord[];
 }
 
 /** 返回 1 单位指定货币折合多少人民币；不支持的货币返回 undefined。 */
@@ -102,19 +130,32 @@ function addPlayerCount(map: Map<string, { player: string; count: number }>, raw
   else map.set(key, { player: name, count: 1 });
 }
 
+function sortRecordsNewest<T extends { match: Match }>(records: T[]): T[] {
+  return [...records].sort((a, b) => sortMatchesDescending(a.match, b.match));
+}
+
+function selectLongestStreaks(streaks: StreakRecord[]): StreakRecord[] {
+  if (streaks.length === 0) return [];
+  const max = Math.max(...streaks.map((streak) => streak.length));
+  return streaks
+    .filter((streak) => streak.length === max)
+    .sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
+}
+
 export function computeFunStats(state: AppState): FunStats {
   const matchesAscending = [...state.matches].sort(sortMatchesAscending);
   const teamNames = new Map(state.teams.map((team) => [team.id, team.name]));
-  const teamGoalMap = new Map<string, TeamGoalEntry>();
+  const teamGoalMap = new Map<string, TeamGoalEntry & { cleanSheets: number }>();
+  const fixtureMap = new Map<string, FixturePairEntry>();
   const playerGoalMap = new Map<string, { player: string; count: number }>();
   const playerCardMap = new Map<string, { player: string; count: number }>();
   let totalGoals = 0;
   let scoredMatches = 0;
   let redCardsTotal = 0;
   let yellowCardsTotal = 0;
-  let biggestMargin: MarginRecord | null = null;
-  let highestScoringMatch: ScoringRecord | null = null;
-  let mostPhotos: PhotoRecord | null = null;
+  const marginRecords: MarginRecord[] = [];
+  const scoringRecords: ScoringRecord[] = [];
+  const photoRecords: PhotoRecord[] = [];
   const ticketRecords: TicketRecord[] = [];
   let unconvertedTicketCount = 0;
 
@@ -126,6 +167,7 @@ export function computeFunStats(state: AppState): FunStats {
         name: teamNames.get(teamId) || fallbackName || '未知球队',
         goals: 0,
         scoredMatches: 0,
+        cleanSheets: 0,
       };
       teamGoalMap.set(teamId, entry);
     }
@@ -133,11 +175,21 @@ export function computeFunStats(state: AppState): FunStats {
     entry.scoredMatches += 1;
   };
 
-  let currentWinStreak = 0;
-  let currentWinStreakStart = '';
-  let longestWinStreak: WinStreakRecord = { length: 0 };
+  let currentWinStreak: StreakRecord | null = null;
+  let currentUnbeatenStreak: StreakRecord | null = null;
+  const winStreakCandidates: StreakRecord[] = [];
+  const unbeatenStreakCandidates: StreakRecord[] = [];
 
   for (const match of matchesAscending) {
+    const homeName = teamNames.get(match.homeTeamId) || homeTeamDisplayName(state, match);
+    const awayName = teamNames.get(match.awayTeamId) || awayTeamDisplayName(state, match);
+
+    const pairKey = [match.homeTeamId, match.awayTeamId].sort().join('||');
+    const pairLabel = [homeName, awayName].sort((a, b) => a.localeCompare(b, 'zh-CN')).join(' vs ');
+    const existingFixture = fixtureMap.get(pairKey);
+    if (existingFixture) existingFixture.count += 1;
+    else fixtureMap.set(pairKey, { key: pairKey, label: pairLabel, count: 1 });
+
     if (scoreComplete(match)) {
       const homeScore = match.homeScore as number;
       const awayScore = match.awayScore as number;
@@ -145,24 +197,18 @@ export function computeFunStats(state: AppState): FunStats {
       const margin = Math.abs(homeScore - awayScore);
       totalGoals += total;
       scoredMatches += 1;
-      addTeamGoals(match.homeTeamId, homeScore, homeTeamDisplayName(state, match));
-      addTeamGoals(match.awayTeamId, awayScore, awayTeamDisplayName(state, match));
-
-      // 并列时取日期较近的一场（ascending 顺序下用 >= 让后遇到的比赛胜出）。
-      if (
-        !biggestMargin ||
-        margin > biggestMargin.margin ||
-        (margin === biggestMargin.margin && total >= biggestMargin.totalGoals)
-      ) {
-        biggestMargin = { match, margin, totalGoals: total };
+      addTeamGoals(match.homeTeamId, homeScore, homeName);
+      addTeamGoals(match.awayTeamId, awayScore, awayName);
+      if (awayScore === 0) {
+        const homeEntry = teamGoalMap.get(match.homeTeamId);
+        if (homeEntry) homeEntry.cleanSheets += 1;
       }
-      if (
-        !highestScoringMatch ||
-        total > highestScoringMatch.totalGoals ||
-        (total === highestScoringMatch.totalGoals && margin >= highestScoringMatch.margin)
-      ) {
-        highestScoringMatch = { match, totalGoals: total, margin };
+      if (homeScore === 0) {
+        const awayEntry = teamGoalMap.get(match.awayTeamId);
+        if (awayEntry) awayEntry.cleanSheets += 1;
       }
+      marginRecords.push({ match, margin, totalGoals: total });
+      scoringRecords.push({ match, totalGoals: total, margin });
     }
 
     for (const event of match.events) {
@@ -201,27 +247,38 @@ export function computeFunStats(state: AppState): FunStats {
       }
     }
 
-    if (match.photos.length > 0 && (!mostPhotos || match.photos.length >= mostPhotos.count)) {
-      mostPhotos = { match, count: match.photos.length };
+    if (match.photos.length > 0) {
+      photoRecords.push({ match, count: match.photos.length });
     }
 
     const result = matchResult(match);
-    if (!result) continue;
-    if (result === 'win') {
-      currentWinStreak += 1;
-      if (currentWinStreak === 1) currentWinStreakStart = match.date;
-      if (currentWinStreak >= longestWinStreak.length) {
-        longestWinStreak = {
-          length: currentWinStreak,
-          start: currentWinStreakStart,
-          end: match.date,
-        };
+    if (result) {
+      if (result === 'win') {
+        if (!currentWinStreak) {
+          currentWinStreak = { length: 0, start: match.date, end: match.date };
+        }
+        currentWinStreak.length += 1;
+        currentWinStreak.end = match.date;
+      } else if (currentWinStreak) {
+        winStreakCandidates.push(currentWinStreak);
+        currentWinStreak = null;
       }
-    } else {
-      currentWinStreak = 0;
-      currentWinStreakStart = '';
+
+      if (result !== 'loss') {
+        if (!currentUnbeatenStreak) {
+          currentUnbeatenStreak = { length: 0, start: match.date, end: match.date };
+        }
+        currentUnbeatenStreak.length += 1;
+        currentUnbeatenStreak.end = match.date;
+      } else if (currentUnbeatenStreak) {
+        unbeatenStreakCandidates.push(currentUnbeatenStreak);
+        currentUnbeatenStreak = null;
+      }
     }
   }
+
+  if (currentWinStreak) winStreakCandidates.push(currentWinStreak);
+  if (currentUnbeatenStreak) unbeatenStreakCandidates.push(currentUnbeatenStreak);
 
   const sortPlayerCounts = (map: Map<string, { player: string; count: number }>) =>
     Array.from(map.values())
@@ -230,9 +287,30 @@ export function computeFunStats(state: AppState): FunStats {
 
   const teamGoalRanking = Array.from(teamGoalMap.values())
     .filter((entry) => entry.goals > 0)
+    .map(({ teamId, name, goals, scoredMatches: count }) => ({
+      teamId,
+      name,
+      goals,
+      scoredMatches: count,
+    }))
     .sort(
       (a, b) =>
         b.goals - a.goals ||
+        a.name.localeCompare(b.name, 'zh-CN') ||
+        a.teamId.localeCompare(b.teamId),
+    );
+
+  const cleanSheetRanking: CleanSheetEntry[] = Array.from(teamGoalMap.values())
+    .filter((entry) => entry.cleanSheets > 0)
+    .map(({ teamId, name, cleanSheets, scoredMatches: count }) => ({
+      teamId,
+      name,
+      cleanSheets,
+      scoredMatches: count,
+    }))
+    .sort(
+      (a, b) =>
+        b.cleanSheets - a.cleanSheets ||
         a.name.localeCompare(b.name, 'zh-CN') ||
         a.teamId.localeCompare(b.teamId),
     );
@@ -241,10 +319,45 @@ export function computeFunStats(state: AppState): FunStats {
     .sort((a, b) => b.count - a.count || a.player.localeCompare(b.player, 'zh-CN'))
     .map((item) => ({ player: item.player, goals: item.count }));
 
+  const fixtureRanking = Array.from(fixtureMap.values()).sort(
+    (a, b) => b.count - a.count || a.label.localeCompare(b.label, 'zh-CN'),
+  );
+
+  const redByPlayer = sortPlayerCounts(playerCardMap);
+
+  const biggestMargins =
+    marginRecords.length === 0
+      ? []
+      : (() => {
+          const max = Math.max(...marginRecords.map((record) => record.margin));
+          return sortRecordsNewest(marginRecords.filter((record) => record.margin === max));
+        })();
+
+  const highestScoringMatches =
+    scoringRecords.length === 0
+      ? []
+      : (() => {
+          const max = Math.max(...scoringRecords.map((record) => record.totalGoals));
+          return sortRecordsNewest(scoringRecords.filter((record) => record.totalGoals === max));
+        })();
+
+  const mostPhotosMatches =
+    photoRecords.length === 0
+      ? []
+      : (() => {
+          const max = Math.max(...photoRecords.map((record) => record.count));
+          return sortRecordsNewest(photoRecords.filter((record) => record.count === max));
+        })();
+
   ticketRecords.sort((a, b) => {
     if (b.cnyCents !== a.cnyCents) return b.cnyCents - a.cnyCents;
     return sortMatchesDescending(a.match, b.match);
   });
+  const topTicketRecords =
+    ticketRecords.length === 0
+      ? []
+      : ticketRecords.filter((record) => record.cnyCents === ticketRecords[0].cnyCents);
+  const totalTicketCnyCents = ticketRecords.reduce((sum, record) => sum + record.cnyCents, 0);
 
   return {
     totalGoals,
@@ -252,16 +365,25 @@ export function computeFunStats(state: AppState): FunStats {
     averageGoalsPerScoredMatch: scoredMatches > 0 ? totalGoals / scoredMatches : null,
     teamGoalRanking,
     playerGoalRanking,
+    cleanSheetRanking,
+    fixtureRanking,
     redCards: {
       total: redCardsTotal,
       yellowTotal: yellowCardsTotal,
-      byPlayer: sortPlayerCounts(playerCardMap),
+      byPlayer: redByPlayer,
+      unnamedTotal: Math.max(
+        0,
+        redCardsTotal - redByPlayer.reduce((sum, item) => sum + item.count, 0),
+      ),
     },
-    biggestMargin,
-    highestScoringMatch,
+    biggestMargins,
+    highestScoringMatches,
     ticketRecords,
+    topTicketRecords,
+    totalTicketCnyCents,
     unconvertedTicketCount,
-    mostPhotos,
-    longestWinStreak,
+    mostPhotosMatches,
+    longestWinStreaks: selectLongestStreaks(winStreakCandidates),
+    longestUnbeatenStreaks: selectLongestStreaks(unbeatenStreakCandidates),
   };
 }

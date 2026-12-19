@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
@@ -14,16 +14,19 @@ import {
   Landmark,
   MapPin,
   Plus,
+  ShieldCheck,
   ShieldAlert,
   Swords,
   Ticket,
   Trophy,
   Users,
+  Wallet,
 } from 'lucide-react';
 import type { Match } from '../types';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { useAppStore } from '../store/AppStore';
 import { computeStats, type NameCount } from '../lib/stats';
+import type { FunStats, TicketRecord } from '../lib/funStats';
 import {
   ATTENDANCE_LABELS,
   RESULT_LABELS,
@@ -40,6 +43,7 @@ import { getBackupReminder } from '../lib/reminder';
 import {
   Alert,
   EmptyState,
+  Modal,
   PageHeader,
   SectionHeading,
 } from '../components/ui';
@@ -223,10 +227,12 @@ function FunRankingList({
   rows,
   empty,
   accent = 'amber',
+  unit = '球',
 }: {
   rows: { key: string; label: string; count: number; sublabel?: string }[];
   empty: string;
   accent?: 'amber' | 'forest';
+  unit?: string;
 }) {
   if (rows.length === 0) {
     return (
@@ -267,13 +273,171 @@ function FunRankingList({
               style={{ width: `${Math.max(5, (row.count / max) * 100)}%` }}
             />
           </span>
-          <span className="w-12 shrink-0 text-right font-display text-lg font-semibold leading-none tabular-nums text-ink">
+          <span className="w-14 shrink-0 text-right font-display text-lg font-semibold leading-none tabular-nums text-ink">
             {row.count}
-            <span className="ml-0.5 font-sans text-[10px] font-medium text-muted">球</span>
+            <span className="ml-0.5 font-sans text-[10px] font-medium text-muted">{unit}</span>
           </span>
         </li>
       ))}
     </ol>
+  );
+}
+
+type FunBoardKind = 'team-goals' | 'player-goals' | 'clean-sheets' | 'red-cards' | 'fixtures';
+
+const FUN_BOARD_TABS: { kind: FunBoardKind; label: string }[] = [
+  { kind: 'team-goals', label: '球队进球榜' },
+  { kind: 'player-goals', label: '球员进球榜' },
+  { kind: 'clean-sheets', label: '零封榜' },
+  { kind: 'red-cards', label: '红牌球员榜' },
+  { kind: 'fixtures', label: '对阵榜' },
+];
+
+const FUN_BOARD_INFO: Record<
+  FunBoardKind,
+  { label: string; description: string; empty: string; unit: string; accent: 'amber' | 'forest' }
+> = {
+  'team-goals': {
+    label: '球队进球榜',
+    description: '完整榜单：按完整全场比分汇总的球队进球数；同队异名合并后只算一支球队。',
+    empty: '还没有球队取得进球。',
+    unit: '球',
+    accent: 'forest',
+  },
+  'player-goals': {
+    label: '球员进球榜',
+    description: '完整榜单：按比赛事件里的球员姓名统计；点球大战和乌龙球不计，同名球员合并计数。',
+    empty: '在比赛事件里填写球员姓名和进球类型后，这里会出现球员进球榜。',
+    unit: '球',
+    accent: 'amber',
+  },
+  'clean-sheets': {
+    label: '零封榜',
+    description: '完整榜单：按完整全场比分统计零失球场次；0–0 时双方各记一次零封。',
+    empty: '还没有球队完成零封。',
+    unit: '场',
+    accent: 'forest',
+  },
+  'red-cards': {
+    label: '红牌球员榜',
+    description: '完整榜单：按比赛事件里填写的球员姓名统计红牌与两黄变红。',
+    empty: '还没有填写球员姓名的红牌。',
+    unit: '张',
+    accent: 'amber',
+  },
+  fixtures: {
+    label: '对阵榜',
+    description: '完整榜单：同一对球队不分主客场，合计看过的比赛场次；包含待补全比赛。',
+    empty: '还没有对阵记录。',
+    unit: '次',
+    accent: 'forest',
+  },
+};
+
+function funBoardRows(kind: FunBoardKind, fun: FunStats) {
+  switch (kind) {
+    case 'team-goals':
+      return fun.teamGoalRanking.map((entry) => ({
+        key: entry.teamId,
+        label: entry.name,
+        count: entry.goals,
+        sublabel: `${entry.scoredMatches} 场有比分`,
+      }));
+    case 'player-goals':
+      return fun.playerGoalRanking.map((entry) => ({
+        key: entry.player,
+        label: entry.player,
+        count: entry.goals,
+      }));
+    case 'clean-sheets':
+      return fun.cleanSheetRanking.map((entry) => ({
+        key: entry.teamId,
+        label: entry.name,
+        count: entry.cleanSheets,
+        sublabel: `${entry.scoredMatches} 场有比分`,
+      }));
+    case 'red-cards':
+      return fun.redCards.byPlayer.map((entry) => ({
+        key: entry.player,
+        label: entry.player,
+        count: entry.count,
+      }));
+    case 'fixtures':
+      return fun.fixtureRanking.map((entry) => ({
+        key: entry.key,
+        label: entry.label,
+        count: entry.count,
+      }));
+  }
+}
+
+function FunRecordMatches({ matches }: { matches: Match[] }) {
+  return (
+    <div>
+      {matches.length > 1 ? (
+        <p className="mb-2 inline-flex rounded-full bg-amber-soft/70 px-2 py-0.5 text-[10px] font-medium text-[#7a511e]">
+          并列 {matches.length} 场
+        </p>
+      ) : null}
+      <ul className="space-y-3">
+        {matches.map((match) => (
+          <li key={match.id}>
+            <FunMatchLink match={match} />
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function FunTicketMatches({ records }: { records: TicketRecord[] }) {
+  return (
+    <div>
+      {records.length > 1 ? (
+        <p className="mb-2 inline-flex rounded-full bg-amber-soft/70 px-2 py-0.5 text-[10px] font-medium text-[#7a511e]">
+          并列 {records.length} 场
+        </p>
+      ) : null}
+      <ul className="space-y-3">
+        {records.map((record) => (
+          <li key={record.match.id}>
+            <FunMatchLink match={record.match} />
+            {record.currency !== 'CNY' ? (
+              <p className="mt-1 text-[10px] leading-4 text-muted">
+                原价 {formatMoney(record.priceCents, record.currency)}，折合人民币{' '}
+                {formatMoney(record.cnyCents, 'CNY')}
+              </p>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function FunStreakList({
+  streaks,
+  empty,
+}: {
+  streaks: { length: number; start: string; end: string }[];
+  empty: string;
+}) {
+  if (streaks.length === 0) return <p>{empty}</p>;
+  return (
+    <div>
+      {streaks.length > 1 ? (
+        <p className="mb-2 inline-flex rounded-full bg-amber-soft/70 px-2 py-0.5 text-[10px] font-medium text-[#7a511e]">
+          并列 {streaks.length} 段
+        </p>
+      ) : null}
+      <ul className="space-y-1.5">
+        {streaks.map((streak) => (
+          <li key={`${streak.start}-${streak.end}-${streak.length}`}>
+            {formatDateShort(streak.start)} — {formatDateShort(streak.end)}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -385,6 +549,8 @@ function DashboardEmpty() {
 export function DashboardPage() {
   usePageTitle('观赛总览');
   const { state } = useAppStore();
+  const [boardKind, setBoardKind] = useState<FunBoardKind | null>(null);
+  const closeBoardModal = useCallback(() => setBoardKind(null), []);
   const stats = computeStats(state);
   const { summary } = stats;
   const reminder = getBackupReminder(state.settings);
@@ -416,7 +582,20 @@ export function DashboardPage() {
   const fun = stats.fun;
   const averageGoalsText =
     fun.averageGoalsPerScoredMatch === null ? '—' : fun.averageGoalsPerScoredMatch.toFixed(2);
-  const topTicket = fun.ticketRecords[0];
+  const topTicket = fun.topTicketRecords[0];
+  const cleanSheetLeaders =
+    fun.cleanSheetRanking.length > 0
+      ? fun.cleanSheetRanking.filter(
+          (entry) => entry.cleanSheets === fun.cleanSheetRanking[0].cleanSheets,
+        )
+      : [];
+  const biggestMargin = fun.biggestMargins[0];
+  const highestScoring = fun.highestScoringMatches[0];
+  const topPhotos = fun.mostPhotosMatches[0];
+  const longestWin = fun.longestWinStreaks[0];
+  const longestUnbeaten = fun.longestUnbeatenStreaks[0];
+  const boardInfo = boardKind ? FUN_BOARD_INFO[boardKind] : null;
+  const boardRows = boardKind ? funBoardRows(boardKind, fun) : [];
 
   return (
     <>
@@ -762,6 +941,14 @@ export function DashboardPage() {
                   <span className="inline-flex items-center rounded-full border border-line/70 bg-surface/60 px-3 py-1.5 text-[11px] text-muted">
                     有比分 {fun.scoredMatches}/{summary.totalMatches} 场
                   </span>
+                  <button
+                    type="button"
+                    onClick={() => setBoardKind('team-goals')}
+                    className="btn-secondary px-3.5 py-1.5 text-[11px]"
+                  >
+                    <Trophy size={13} aria-hidden />
+                    全部榜单
+                  </button>
                 </div>
               </div>
 
@@ -793,9 +980,20 @@ export function DashboardPage() {
                         : '补全全场比分后，这里会出现球队进球排行。'
                     }
                   />
-                  <p className="mt-4 text-[10px] leading-4 text-muted/85">
-                    只统计已填写全场比分的比赛，含加时进球，不含点球大战。
-                  </p>
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[10px] leading-4 text-muted/85">
+                      只统计已填写全场比分的比赛，含加时进球，不含点球大战。
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setBoardKind('team-goals')}
+                      aria-label="查看球队进球全榜"
+                      className="link-quiet shrink-0 text-xs"
+                    >
+                      查看全榜
+                      <ArrowUpRight size={13} aria-hidden />
+                    </button>
+                  </div>
                 </section>
 
                 <section data-fun-card="player-goals" className="card p-5 sm:p-6">
@@ -819,9 +1017,20 @@ export function DashboardPage() {
                     }))}
                     empty="在比赛事件里填写球员姓名和进球类型后，这里会出现球员进球榜。"
                   />
-                  <p className="mt-4 text-[10px] leading-4 text-muted/85">
-                    进球、点球进球计入，点球大战与乌龙球不计；同名球员合并计数。
-                  </p>
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[10px] leading-4 text-muted/85">
+                      进球、点球进球计入，点球大战与乌龙球不计；同名球员合并计数。
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setBoardKind('player-goals')}
+                      aria-label="查看球员进球全榜"
+                      className="link-quiet shrink-0 text-xs"
+                    >
+                      查看全榜
+                      <ArrowUpRight size={13} aria-hidden />
+                    </button>
+                  </div>
                 </section>
               </div>
 
@@ -831,12 +1040,12 @@ export function DashboardPage() {
                   tone="forest"
                   icon={Swords}
                   title="最大分差"
-                  value={fun.biggestMargin ? fun.biggestMargin.margin : '—'}
-                  unit={fun.biggestMargin ? '球' : undefined}
-                  footer="按全场比分计算；并列时取日期较近的一场。"
+                  value={biggestMargin ? biggestMargin.margin : '—'}
+                  unit={biggestMargin ? '球' : undefined}
+                  footer="按全场比分计算；并列的比赛全部列出。"
                 >
-                  {fun.biggestMargin ? (
-                    <FunMatchLink match={fun.biggestMargin.match} />
+                  {biggestMargin ? (
+                    <FunRecordMatches matches={fun.biggestMargins.map((record) => record.match)} />
                   ) : (
                     <p>补全全场比分后显示。</p>
                   )}
@@ -847,12 +1056,14 @@ export function DashboardPage() {
                   tone="amber"
                   icon={Goal}
                   title="最多进球"
-                  value={fun.highestScoringMatch ? fun.highestScoringMatch.totalGoals : '—'}
-                  unit={fun.highestScoringMatch ? '球' : undefined}
-                  footer="双方全场进球之和；并列时取日期较近的一场。"
+                  value={highestScoring ? highestScoring.totalGoals : '—'}
+                  unit={highestScoring ? '球' : undefined}
+                  footer="双方全场进球之和；并列的比赛全部列出。"
                 >
-                  {fun.highestScoringMatch ? (
-                    <FunMatchLink match={fun.highestScoringMatch.match} />
+                  {highestScoring ? (
+                    <FunRecordMatches
+                      matches={fun.highestScoringMatches.map((record) => record.match)}
+                    />
                   ) : (
                     <p>补全全场比分后显示。</p>
                   )}
@@ -868,13 +1079,7 @@ export function DashboardPage() {
                 >
                   {topTicket ? (
                     <>
-                      <FunMatchLink match={topTicket.match} />
-                      {topTicket.currency !== 'CNY' ? (
-                        <p className="mt-2 text-[11px] leading-5 text-muted">
-                          原价 {formatMoney(topTicket.priceCents, topTicket.currency)}，折合人民币{' '}
-                          {formatMoney(topTicket.cnyCents, 'CNY')}
-                        </p>
-                      ) : null}
+                      <FunTicketMatches records={fun.topTicketRecords} />
                       {fun.unconvertedTicketCount > 0 ? (
                         <p className="mt-1 text-[10px] leading-4 text-muted">
                           另有 {fun.unconvertedTicketCount} 条票价的货币未内置汇率，未参与排序。
@@ -893,7 +1098,20 @@ export function DashboardPage() {
                   title="红牌统计"
                   value={fun.redCards.total}
                   unit="张"
-                  footer={`按比赛事件统计 · 黄牌共 ${fun.redCards.yellowTotal} 张，两黄变红也计入红牌。`}
+                  footer={
+                    <div className="flex flex-wrap items-end justify-between gap-2">
+                      <span>按比赛事件统计 · 黄牌共 {fun.redCards.yellowTotal} 张，两黄变红也计入红牌。</span>
+                      <button
+                        type="button"
+                        onClick={() => setBoardKind('red-cards')}
+                        aria-label="查看红牌球员全榜"
+                        className="link-quiet shrink-0 text-[11px]"
+                      >
+                        查看全榜
+                        <ArrowUpRight size={12} aria-hidden />
+                      </button>
+                    </div>
+                  }
                 >
                   {fun.redCards.byPlayer.length > 0 ? (
                     <ul className="space-y-1.5">
@@ -919,19 +1137,94 @@ export function DashboardPage() {
                   tone="plum"
                   icon={Flame}
                   title="最长连胜"
-                  value={fun.longestWinStreak.length > 0 ? fun.longestWinStreak.length : '—'}
-                  unit={fun.longestWinStreak.length > 0 ? '连胜' : undefined}
+                  value={longestWin ? longestWin.length : '—'}
+                  unit={longestWin ? '连胜' : undefined}
                   footer="以我支持的球队为视角；未计入胜平负的比赛不打断连胜。"
                 >
-                  {fun.longestWinStreak.length > 0 &&
-                  fun.longestWinStreak.start &&
-                  fun.longestWinStreak.end ? (
-                    <p>
-                      {formatDateShort(fun.longestWinStreak.start)} —{' '}
-                      {formatDateShort(fun.longestWinStreak.end)}
-                    </p>
+                  <FunStreakList streaks={fun.longestWinStreaks} empty="还没有可计入的胜场。" />
+                </FunHighlightCard>
+
+                <FunHighlightCard
+                  testId="longest-unbeaten-streak"
+                  tone="blue"
+                  icon={CircleCheck}
+                  title="最长不败"
+                  value={longestUnbeaten ? longestUnbeaten.length : '—'}
+                  unit={longestUnbeaten ? '场不败' : undefined}
+                  footer="以我支持的球队为视角；失利才中断，平局算不败；未计入胜平负的比赛不打断。"
+                >
+                  <FunStreakList
+                    streaks={fun.longestUnbeatenStreaks}
+                    empty="还没有可计入的不败场次。"
+                  />
+                </FunHighlightCard>
+
+                <FunHighlightCard
+                  testId="most-clean-sheets"
+                  tone="blue"
+                  icon={ShieldCheck}
+                  title="零封最多"
+                  value={cleanSheetLeaders.length > 0 ? cleanSheetLeaders[0].cleanSheets : '—'}
+                  unit={cleanSheetLeaders.length > 0 ? '场' : undefined}
+                  footer={
+                    <div className="flex flex-wrap items-end justify-between gap-2">
+                      <span>按完整全场比分统计零失球场次；0–0 时双方各记一次。</span>
+                      <button
+                        type="button"
+                        onClick={() => setBoardKind('clean-sheets')}
+                        aria-label="查看零封全榜"
+                        className="link-quiet shrink-0 text-[11px]"
+                      >
+                        查看全榜
+                        <ArrowUpRight size={12} aria-hidden />
+                      </button>
+                    </div>
+                  }
+                >
+                  {cleanSheetLeaders.length > 0 ? (
+                    <>
+                      {cleanSheetLeaders.length > 1 ? (
+                        <p className="mb-2 inline-flex rounded-full bg-amber-soft/70 px-2 py-0.5 text-[10px] font-medium text-[#7a511e]">
+                          并列 {cleanSheetLeaders.length} 支球队
+                        </p>
+                      ) : null}
+                      <ul className="space-y-1.5">
+                        {cleanSheetLeaders.map((entry) => (
+                          <li key={entry.teamId} className="flex items-center justify-between gap-3">
+                            <span className="min-w-0 truncate text-sm font-medium text-ink-soft">
+                              {entry.name}
+                            </span>
+                            <span className="shrink-0 font-medium text-ink-soft">
+                              {entry.cleanSheets} 场
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </>
                   ) : (
-                    <p>还没有可计入的胜场。</p>
+                    <p>还没有球队完成零封。</p>
+                  )}
+                </FunHighlightCard>
+
+                <FunHighlightCard
+                  testId="total-ticket-spend"
+                  tone="forest"
+                  icon={Wallet}
+                  title="累计票价"
+                  value={topTicket ? formatMoney(fun.totalTicketCnyCents, 'CNY') : '—'}
+                  footer={`按 ${TICKET_CNY_RATES_DATE} 参考汇率统一折算为人民币后累加，仅作趣味参考。`}
+                >
+                  {topTicket ? (
+                    <>
+                      <p>共 {fun.ticketRecords.length} 场有票价记录</p>
+                      {fun.unconvertedTicketCount > 0 ? (
+                        <p className="mt-1 text-[10px] leading-4 text-muted">
+                          另有 {fun.unconvertedTicketCount} 条票价未内置汇率，未计入合计。
+                        </p>
+                      ) : null}
+                    </>
+                  ) : (
+                    <p>填写票价后显示。</p>
                   )}
                 </FunHighlightCard>
 
@@ -940,12 +1233,12 @@ export function DashboardPage() {
                   tone="blue"
                   icon={Camera}
                   title="最出片的一战"
-                  value={fun.mostPhotos ? fun.mostPhotos.count : '—'}
-                  unit={fun.mostPhotos ? '张' : undefined}
-                  footer="上传照片最多的一场比赛。"
+                  value={topPhotos ? topPhotos.count : '—'}
+                  unit={topPhotos ? '张' : undefined}
+                  footer="上传照片最多的比赛；并列的比赛全部列出。"
                 >
-                  {fun.mostPhotos ? (
-                    <FunMatchLink match={fun.mostPhotos.match} />
+                  {topPhotos ? (
+                    <FunRecordMatches matches={fun.mostPhotosMatches.map((record) => record.match)} />
                   ) : (
                     <p>还没有上传比赛照片。</p>
                   )}
@@ -1075,6 +1368,68 @@ export function DashboardPage() {
           </section>
         </>
       ) : null}
+
+      <Modal
+        open={boardKind !== null}
+        onClose={closeBoardModal}
+        title="全部榜单"
+        description="查看完整排行。并列的队伍、球员或对阵都会完整列出。"
+        size="lg"
+        footer={
+          <button
+            type="button"
+            aria-label="关闭全部榜单"
+            className="btn-secondary"
+            onClick={closeBoardModal}
+          >
+            关闭
+          </button>
+        }
+      >
+        {boardInfo ? (
+          <div className="space-y-4">
+            <div className="flex flex-wrap gap-2" role="group" aria-label="选择榜单">
+              {FUN_BOARD_TABS.map((tab) => {
+                const active = tab.kind === boardKind;
+                return (
+                  <button
+                    key={tab.kind}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setBoardKind(tab.kind)}
+                    className={cn(
+                      'rounded-full border px-3 py-1.5 text-[11px] font-medium transition',
+                      active
+                        ? 'border-forest bg-forest text-paper'
+                        : 'border-line/80 bg-paper/30 text-ink-soft hover:border-forest/30 hover:bg-white',
+                    )}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div>
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 className="font-display text-xl font-semibold text-ink">{boardInfo.label}</h3>
+                <span className="text-[11px] text-muted">{boardRows.length} 条记录</span>
+              </div>
+              <p className="mt-1 text-xs leading-5 text-muted">{boardInfo.description}</p>
+            </div>
+            <FunRankingList
+              rows={boardRows}
+              empty={boardInfo.empty}
+              accent={boardInfo.accent}
+              unit={boardInfo.unit}
+            />
+            {boardKind === 'red-cards' && fun.redCards.unnamedTotal > 0 ? (
+              <p className="rounded-2xl bg-paper/40 px-3.5 py-2.5 text-[11px] leading-5 text-muted">
+                另有 {fun.redCards.unnamedTotal} 张红牌没有填写球员姓名，因此没有出现在红牌球员榜中。
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+      </Modal>
     </>
   );
 }

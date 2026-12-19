@@ -119,15 +119,14 @@ describe('computeFunStats', () => {
     expect(fun.redCards.total).toBe(3);
     expect(fun.redCards.yellowTotal).toBe(3);
     expect(fun.redCards.byPlayer).toEqual([{ player: '王五', count: 2 }]);
+    expect(fun.redCards.unnamedTotal).toBe(1);
   });
 
-  it('finds the biggest margin and highest-scoring match with deterministic tie-breaks', () => {
-    expect(fun.biggestMargin).toMatchObject({
-      margin: 4,
-      totalGoals: 6,
-      match: { id: 'm3' },
-    });
-    expect(fun.highestScoringMatch).toMatchObject({
+  it('finds the biggest margin and highest-scoring matches and lists every tie', () => {
+    expect(fun.biggestMargins.map((record) => record.match.id)).toEqual(['m3', 'm1']);
+    expect(fun.biggestMargins.map((record) => record.margin)).toEqual([4, 4]);
+    expect(fun.highestScoringMatches.map((record) => record.match.id)).toEqual(['m3']);
+    expect(fun.highestScoringMatches[0]).toMatchObject({
       totalGoals: 6,
       margin: 4,
       match: { id: 'm3' },
@@ -141,31 +140,55 @@ describe('computeFunStats', () => {
       ['m1', 'CNY', 50000],
       ['m4', 'JPY', 41495],
     ]);
+    expect(fun.topTicketRecords.map((record) => [record.match.id, record.currency, record.cnyCents])).toEqual([
+      ['m3', 'HKD', 85591],
+    ]);
+    expect(fun.totalTicketCnyCents).toBe(244146);
     expect(fun.unconvertedTicketCount).toBe(1);
     expect(convertTicketToCnyCents(10000, 'usd')).toBe(67060);
     expect(convertTicketToCnyCents(1_000_000, 'JPY')).toBe(41495);
     expect(convertTicketToCnyCents(10000, 'XYZ')).toBeNull();
   });
 
-  it('finds the most photographed match and the longest supported-team win streak', () => {
-    expect(fun.mostPhotos).toMatchObject({ count: 3, match: { id: 'm2' } });
-    expect(fun.longestWinStreak).toEqual({
-      length: 3,
-      start: '2025-01-01',
-      end: '2025-01-03',
+  it('finds the most photographed matches and the longest supported-team streaks', () => {
+    expect(fun.mostPhotosMatches).toMatchObject([{ count: 3, match: { id: 'm2' } }]);
+    expect(fun.longestWinStreaks).toEqual([
+      { length: 3, start: '2025-01-01', end: '2025-01-03' },
+    ]);
+    expect(fun.longestUnbeatenStreaks).toEqual([
+      { length: 3, start: '2025-01-01', end: '2025-01-03' },
+    ]);
+  });
+
+  it('ranks clean sheets and the most frequently watched fixtures', () => {
+    expect(Object.fromEntries(fun.cleanSheetRanking.map((entry) => [entry.name, entry.cleanSheets]))).toEqual({
+      北岸联: 1,
+      松林竞技: 1,
+      西城联: 1,
     });
+    expect(fun.fixtureRanking).toHaveLength(3);
+    expect(fun.fixtureRanking.slice(0, 2).every((entry) => entry.count === 2)).toBe(true);
+    expect(new Set(fun.fixtureRanking.slice(0, 2).map((entry) => entry.label))).toEqual(
+      new Set(['北岸联 vs 松林竞技', '北岸联 vs 西城联']),
+    );
+    expect(fun.fixtureRanking.find((entry) => entry.label === '松林竞技 vs 西城联')?.count).toBe(1);
   });
 
   it('returns empty defaults when there are no matches', () => {
     const empty = computeFunStats(makeState());
     expect(empty.teamGoalRanking).toEqual([]);
     expect(empty.playerGoalRanking).toEqual([]);
-    expect(empty.redCards).toEqual({ total: 0, yellowTotal: 0, byPlayer: [] });
-    expect(empty.biggestMargin).toBeNull();
-    expect(empty.highestScoringMatch).toBeNull();
+    expect(empty.cleanSheetRanking).toEqual([]);
+    expect(empty.fixtureRanking).toEqual([]);
+    expect(empty.redCards).toEqual({ total: 0, yellowTotal: 0, byPlayer: [], unnamedTotal: 0 });
+    expect(empty.biggestMargins).toEqual([]);
+    expect(empty.highestScoringMatches).toEqual([]);
     expect(empty.ticketRecords).toEqual([]);
-    expect(empty.mostPhotos).toBeNull();
-    expect(empty.longestWinStreak).toEqual({ length: 0 });
+    expect(empty.topTicketRecords).toEqual([]);
+    expect(empty.totalTicketCnyCents).toBe(0);
+    expect(empty.mostPhotosMatches).toEqual([]);
+    expect(empty.longestWinStreaks).toEqual([]);
+    expect(empty.longestUnbeatenStreaks).toEqual([]);
     expect(empty.averageGoalsPerScoredMatch).toBeNull();
   });
 });
@@ -198,6 +221,68 @@ describe('win streak edge cases', () => {
         ],
       }),
     );
-    expect(fun.longestWinStreak).toEqual({ length: 3, start: '2025-02-04', end: '2025-02-06' });
+    expect(fun.longestWinStreaks).toEqual([{ length: 3, start: '2025-02-04', end: '2025-02-06' }]);
+    expect(fun.longestUnbeatenStreaks).toEqual([{ length: 5, start: '2025-02-01', end: '2025-02-06' }]);
+  });
+
+  it('lists every match tied for a record and every win streak tied for the longest', () => {
+    const fun = computeFunStats(
+      makeState({
+        matches: [
+          makeMatch({
+            id: 't1',
+            date: '2025-04-01',
+            homeScore: 2,
+            awayScore: 0,
+            ticketPriceCents: 10000,
+            currency: 'USD',
+            photos: [photo(1), photo(2)],
+          }),
+          makeMatch({
+            id: 't2',
+            date: '2025-04-02',
+            homeTeamId: ids.pine,
+            awayTeamId: ids.north,
+            homeScore: 2,
+            awayScore: 0,
+            ticketPriceCents: 50000,
+            currency: 'HKD',
+            photos: [photo(3), photo(4)],
+          }),
+          makeMatch({
+            id: 't3',
+            date: '2025-04-03',
+            homeScore: 1,
+            awayScore: 1,
+            ticketPriceCents: 67060,
+            currency: 'CNY',
+          }),
+        ],
+      }),
+    );
+    expect(fun.biggestMargins.map((record) => record.match.id)).toEqual(['t2', 't1']);
+    expect(fun.highestScoringMatches.map((record) => record.match.id)).toEqual(['t3', 't2', 't1']);
+    expect(fun.mostPhotosMatches.map((record) => record.match.id)).toEqual(['t2', 't1']);
+    expect(fun.topTicketRecords.map((record) => [record.match.id, record.cnyCents])).toEqual([
+      ['t3', 67060],
+      ['t1', 67060],
+    ]);
+  });
+
+  it('lists every tied win streak segment', () => {
+    const fun = computeFunStats(
+      makeState({
+        matches: [
+          makeMatch({ id: 's1', date: '2025-05-01', homeScore: 1, awayScore: 0 }),
+          makeMatch({ id: 's2', date: '2025-05-02', homeScore: 0, awayScore: 1 }),
+          makeMatch({ id: 's3', date: '2025-05-03', homeScore: 2, awayScore: 0 }),
+          makeMatch({ id: 's4', date: '2025-05-04', homeScore: 0, awayScore: 2 }),
+        ],
+      }),
+    );
+    expect(fun.longestWinStreaks).toEqual([
+      { length: 1, start: '2025-05-01', end: '2025-05-01' },
+      { length: 1, start: '2025-05-03', end: '2025-05-03' },
+    ]);
   });
 });
