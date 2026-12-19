@@ -158,7 +158,10 @@ function EventGroup({
                     )}
                   </div>
                   {event.description ? (
-                    <p className="mt-1.5 text-xs leading-5 text-muted">{event.description}</p>
+                    <p className="mt-1.5 text-xs leading-5 text-muted">
+                      <span className="text-muted/70">球员 · </span>
+                      {event.description}
+                    </p>
                   ) : null}
                 </div>
               </li>

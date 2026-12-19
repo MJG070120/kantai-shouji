@@ -861,7 +861,7 @@ export function MatchForm({ existing }: { existing?: Match }) {
         id="events"
         icon={ListTree}
         title="比赛事件"
-        description="按实际发生的时间记录进球、红黄牌、换人等事件。点球大战单独按踢球序号记录。"
+        description="按实际发生的时间记录进球、红黄牌、换人等事件，球员姓名会用于射手榜和红牌统计。点球大战单独按踢球序号记录。"
       >
         <EventEditor
           events={values.events}

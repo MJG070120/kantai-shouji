@@ -144,7 +144,7 @@ export function MatchesPage() {
       <PageHeader
         eyebrow="MATCH ARCHIVE"
         title="比赛"
-        description="按日期倒序查看每一场现场观赛。搜索球队、球场、城市、赛事或备注，也可以按条件筛选。"
+        description="按日期倒序查看每一场现场观赛。搜索球队、球员、球场、城市、赛事或备注，也可以按条件筛选。"
         actions={
           <Link to="/matches/new" className="btn-primary">
             <Plus size={16} aria-hidden />
@@ -165,7 +165,7 @@ export function MatchesPage() {
               type="search"
               value={qInput}
               onChange={(event) => setQInput(event.target.value)}
-              placeholder="搜索球队、球场、城市、赛事、备注…"
+              placeholder="搜索球队、球员、球场、城市、赛事、备注…"
               aria-label="搜索比赛记录"
               className="field-input py-2.5 pl-10 pr-20"
             />

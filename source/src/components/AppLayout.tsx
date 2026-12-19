@@ -69,7 +69,7 @@ function SearchForm({
         value={query}
         onChange={(event) => setQuery(event.target.value)}
         type="search"
-        placeholder="搜索球队、球场、城市、赛事、备注…"
+        placeholder="搜索球队、球员、球场、城市、赛事、备注…"
         aria-label="全局搜索比赛"
         autoFocus={autoFocus}
         className="w-full rounded-full border border-line/80 bg-surface/80 py-2.5 pl-10 pr-12 text-sm text-ink shadow-[inset_0_1px_0_rgba(27,42,35,0.02)] transition placeholder:text-muted/65 focus:border-leaf focus:bg-white focus:outline-none focus:ring-4 focus:ring-leaf/10"

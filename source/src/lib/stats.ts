@@ -15,6 +15,7 @@ import {
   scoreComplete,
   sortMatchesDescending,
 } from './domain';
+import { computeFunStats, type FunStats } from './funStats';
 
 export interface NameCount {
   name: string;
@@ -80,6 +81,7 @@ export interface StatsData {
   pendingMatches: Match[];
   topVenues: VenueCount[];
   topCities: CityCount[];
+  fun: FunStats;
 }
 
 function dayNumber(date: string): number {
@@ -322,6 +324,7 @@ export function computeStats(state: AppState): StatsData {
     pendingMatches,
     topVenues: venueCounts.slice(0, 5),
     topCities: cityCounts.slice(0, 5),
+    fun: computeFunStats(state),
   };
 }
 

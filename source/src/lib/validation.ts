@@ -67,7 +67,7 @@ export function validateEvent(event: MatchEvent): string | null {
   if (!EVENT_TYPES.includes(event.type)) return '事件类型无效';
   if (!EVENT_PHASES.includes(event.phase)) return '事件阶段无效';
   if (!EVENT_SIDES.includes(event.side)) return '事件归属无效';
-  if (event.description.length > 300) return '事件描述不能超过 300 字';
+  if (event.description.length > 300) return '球员名称不能超过 300 字';
   if (event.phase === 'penalty_shootout') {
     if (!Number.isInteger(event.order) || (event.order as number) < 1 || (event.order as number) > 30) {
       return '点球大战需要填写 1–30 的踢球序号';

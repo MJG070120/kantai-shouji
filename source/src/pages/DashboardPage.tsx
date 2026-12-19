@@ -3,30 +3,38 @@ import { Link } from 'react-router-dom';
 import {
   ArrowRight,
   ArrowUpRight,
+  Camera,
   CalendarRange,
   ChartNoAxesColumn,
   ChevronRight,
   CircleCheck,
   Database,
+  Flame,
   Goal,
   Landmark,
   MapPin,
   Plus,
+  ShieldAlert,
+  Swords,
   Ticket,
   Trophy,
   Users,
 } from 'lucide-react';
+import type { Match } from '../types';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { useAppStore } from '../store/AppStore';
 import { computeStats, type NameCount } from '../lib/stats';
 import {
   ATTENDANCE_LABELS,
   RESULT_LABELS,
+  TICKET_CNY_RATES_DATE,
 } from '../lib/constants';
 import {
+  cn,
   formatDateShort,
+  formatMoney,
 } from '../lib/utils';
-import { incompleteReasons } from '../lib/domain';
+import { incompleteReasons, scoreComplete } from '../lib/domain';
 import { awayTeamDisplayName, homeTeamDisplayName } from '../lib/teams';
 import { getBackupReminder } from '../lib/reminder';
 import {
@@ -134,6 +142,138 @@ function TableLikeList({
         </li>
       ))}
     </ul>
+  );
+}
+
+const FUN_CARD_TONES = {
+  amber: 'bg-amber-soft text-[#7a511e]',
+  forest: 'bg-moss text-forest',
+  blue: 'bg-[#e7eef5] text-[#42627d]',
+  brick: 'bg-[#f8ece8] text-brick',
+  plum: 'bg-[#f0e9f2] text-[#795a7f]',
+} as const;
+
+function FunHighlightCard({
+  testId,
+  icon: Icon,
+  title,
+  value,
+  unit,
+  tone,
+  footer,
+  children,
+}: {
+  testId: string;
+  icon: typeof Landmark;
+  title: string;
+  value: ReactNode;
+  unit?: string;
+  tone: keyof typeof FUN_CARD_TONES;
+  footer: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section data-fun-card={testId} className="card flex flex-col p-5">
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="text-[11px] font-medium tracking-wide text-muted">{title}</h3>
+        <span
+          className={cn(
+            'flex h-8 w-8 shrink-0 items-center justify-center rounded-2xl',
+            FUN_CARD_TONES[tone],
+          )}
+        >
+          <Icon size={15} aria-hidden />
+        </span>
+      </div>
+      <div className="mt-4 flex min-w-0 items-baseline gap-1.5">
+        <p
+          data-fun-value
+          className="min-w-0 break-words font-display text-[30px] font-semibold leading-none tracking-tight text-ink"
+        >
+          {value}
+        </p>
+        {unit ? <span className="shrink-0 text-xs text-muted">{unit}</span> : null}
+      </div>
+      <div className="mt-3 text-xs leading-5 text-muted">{children}</div>
+      <div className="mt-auto pt-4 text-[10px] leading-4 text-muted/85">{footer}</div>
+    </section>
+  );
+}
+
+function FunMatchLink({ match }: { match: Match }) {
+  const { state } = useAppStore();
+  const hasScore = scoreComplete(match);
+  return (
+    <Link to={`/matches/${match.id}`} className="group block min-w-0">
+      <span className="block break-words text-xs font-medium leading-5 text-ink-soft transition group-hover:text-forest">
+        {homeTeamDisplayName(state, match)}
+        <span className="mx-1.5 font-display text-sm font-semibold text-ink">
+          {hasScore ? `${match.homeScore}–${match.awayScore}` : '比分待补'}
+        </span>
+        {awayTeamDisplayName(state, match)}
+      </span>
+      <span className="mt-0.5 block text-[10px] leading-4 text-muted">
+        {formatDateShort(match.date)} · 查看比赛
+      </span>
+    </Link>
+  );
+}
+
+function FunRankingList({
+  rows,
+  empty,
+  accent = 'amber',
+}: {
+  rows: { key: string; label: string; count: number; sublabel?: string }[];
+  empty: string;
+  accent?: 'amber' | 'forest';
+}) {
+  if (rows.length === 0) {
+    return (
+      <p className="rounded-2xl border border-dashed border-line bg-paper/25 px-4 py-7 text-center text-xs leading-5 text-muted">
+        {empty}
+      </p>
+    );
+  }
+  const max = Math.max(1, ...rows.map((row) => row.count));
+  return (
+    <ol className="divide-y divide-line/60">
+      {rows.map((row, index) => (
+        <li key={row.key} className="flex items-center gap-3 py-2.5 first:pt-1 last:pb-1">
+          <span
+            className={cn(
+              'flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold',
+              index === 0
+                ? accent === 'forest'
+                  ? 'bg-forest text-paper'
+                  : 'bg-amber text-[#1c2a23]'
+                : 'bg-paper-deep/60 text-muted',
+            )}
+          >
+            {index + 1}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-medium text-ink-soft">{row.label}</span>
+            {row.sublabel ? (
+              <span className="mt-0.5 block truncate text-[10px] text-muted">{row.sublabel}</span>
+            ) : null}
+          </span>
+          <span className="hidden h-1.5 w-20 overflow-hidden rounded-full bg-paper-deep/70 sm:block">
+            <span
+              className={cn(
+                'block h-full rounded-full',
+                accent === 'forest' ? 'bg-forest/60' : 'bg-amber/70',
+              )}
+              style={{ width: `${Math.max(5, (row.count / max) * 100)}%` }}
+            />
+          </span>
+          <span className="w-12 shrink-0 text-right font-display text-lg font-semibold leading-none tabular-nums text-ink">
+            {row.count}
+            <span className="ml-0.5 font-sans text-[10px] font-medium text-muted">球</span>
+          </span>
+        </li>
+      ))}
+    </ol>
   );
 }
 
@@ -273,6 +413,10 @@ export function DashboardPage() {
   const yearMax = Math.max(1, ...stats.yearCounts.map((row) => row.count));
   const cityMax = Math.max(1, ...stats.cityCounts.map((row) => row.count));
   const pendingShown = stats.pendingMatches.slice(0, 4);
+  const fun = stats.fun;
+  const averageGoalsText =
+    fun.averageGoalsPerScoredMatch === null ? '—' : fun.averageGoalsPerScoredMatch.toFixed(2);
+  const topTicket = fun.ticketRecords[0];
 
   return (
     <>
@@ -456,6 +600,7 @@ export function DashboardPage() {
                   { href: '#recent', label: '最近比赛' },
                   { href: '#pending', label: '待补全比赛' },
                   { href: '#venue-top', label: '球场排行' },
+                  { href: '#fun-stats', label: '趣味统计' },
                 ].map((item) => (
                   <a
                     key={item.href}
@@ -595,8 +740,219 @@ export function DashboardPage() {
             <SectionHeading
               eyebrow="NUMBERS & PATTERNS"
               title="数据里的看台"
-              description="按年份、赛事、主客场与战绩，看看这些年你都在哪里、为谁呐喊。"
+              description="除了年份、赛事、主客场与战绩，再看看进球、红牌、票价和那些属于你的比赛之最。"
             />
+
+            <div id="fun-stats" className="mb-6 scroll-mt-28">
+              <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <p className="eyebrow mb-1.5">FUN FACTS</p>
+                  <h2 className="font-display text-2xl font-semibold text-ink">看台之最</h2>
+                  <p className="mt-1 text-xs leading-5 text-muted">
+                    从比分、事件、票价和照片里，翻出属于你的比赛纪录。
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <span
+                    className="inline-flex items-center gap-1.5 rounded-full border border-amber/25 bg-amber-soft/55 px-3 py-1.5 text-[11px] text-[#7a511e]"
+                    title="只统计填写了完整全场比分的比赛"
+                  >
+                    <span className="font-semibold">场均进球 {averageGoalsText}</span>
+                  </span>
+                  <span className="inline-flex items-center rounded-full border border-line/70 bg-surface/60 px-3 py-1.5 text-[11px] text-muted">
+                    有比分 {fun.scoredMatches}/{summary.totalMatches} 场
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+                <section data-fun-card="team-goals" className="card p-5 sm:p-6">
+                  <div className="mb-4 flex items-start justify-between gap-3">
+                    <div>
+                      <p className="eyebrow mb-1.5">GOAL MACHINES</p>
+                      <h3 className="font-display text-xl font-semibold text-ink">球队进球榜</h3>
+                      <p className="mt-1 text-xs leading-5 text-muted">
+                        按完整全场比分汇总；同队异名合并后只算一支球队。
+                      </p>
+                    </div>
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-moss text-forest">
+                      <Trophy size={16} aria-hidden />
+                    </span>
+                  </div>
+                  <FunRankingList
+                    accent="forest"
+                    rows={fun.teamGoalRanking.slice(0, 5).map((entry) => ({
+                      key: entry.teamId,
+                      label: entry.name,
+                      count: entry.goals,
+                      sublabel: `${entry.scoredMatches} 场有比分`,
+                    }))}
+                    empty={
+                      fun.scoredMatches > 0
+                        ? '有比分的比赛里还没有球队进球。'
+                        : '补全全场比分后，这里会出现球队进球排行。'
+                    }
+                  />
+                  <p className="mt-4 text-[10px] leading-4 text-muted/85">
+                    只统计已填写全场比分的比赛，含加时进球，不含点球大战。
+                  </p>
+                </section>
+
+                <section data-fun-card="player-goals" className="card p-5 sm:p-6">
+                  <div className="mb-4 flex items-start justify-between gap-3">
+                    <div>
+                      <p className="eyebrow mb-1.5">TOP SCORERS</p>
+                      <h3 className="font-display text-xl font-semibold text-ink">球员进球榜</h3>
+                      <p className="mt-1 text-xs leading-5 text-muted">
+                        从比赛事件里填写的球员和进球类型统计。
+                      </p>
+                    </div>
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-amber-soft text-[#7a511e]">
+                      <Goal size={16} aria-hidden />
+                    </span>
+                  </div>
+                  <FunRankingList
+                    rows={fun.playerGoalRanking.slice(0, 5).map((entry) => ({
+                      key: entry.player,
+                      label: entry.player,
+                      count: entry.goals,
+                    }))}
+                    empty="在比赛事件里填写球员姓名和进球类型后，这里会出现球员进球榜。"
+                  />
+                  <p className="mt-4 text-[10px] leading-4 text-muted/85">
+                    进球、点球进球计入，点球大战与乌龙球不计；同名球员合并计数。
+                  </p>
+                </section>
+              </div>
+
+              <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                <FunHighlightCard
+                  testId="biggest-margin"
+                  tone="forest"
+                  icon={Swords}
+                  title="最大分差"
+                  value={fun.biggestMargin ? fun.biggestMargin.margin : '—'}
+                  unit={fun.biggestMargin ? '球' : undefined}
+                  footer="按全场比分计算；并列时取日期较近的一场。"
+                >
+                  {fun.biggestMargin ? (
+                    <FunMatchLink match={fun.biggestMargin.match} />
+                  ) : (
+                    <p>补全全场比分后显示。</p>
+                  )}
+                </FunHighlightCard>
+
+                <FunHighlightCard
+                  testId="highest-scoring-match"
+                  tone="amber"
+                  icon={Goal}
+                  title="最多进球"
+                  value={fun.highestScoringMatch ? fun.highestScoringMatch.totalGoals : '—'}
+                  unit={fun.highestScoringMatch ? '球' : undefined}
+                  footer="双方全场进球之和；并列时取日期较近的一场。"
+                >
+                  {fun.highestScoringMatch ? (
+                    <FunMatchLink match={fun.highestScoringMatch.match} />
+                  ) : (
+                    <p>补全全场比分后显示。</p>
+                  )}
+                </FunHighlightCard>
+
+                <FunHighlightCard
+                  testId="most-expensive-ticket"
+                  tone="amber"
+                  icon={Ticket}
+                  title="最贵票价"
+                  value={topTicket ? formatMoney(topTicket.cnyCents, 'CNY') : '—'}
+                  footer={`多币种按 ${TICKET_CNY_RATES_DATE} 中国外汇交易中心人民币汇率中间价折算为人民币后统一比较，仅作趣味参考。`}
+                >
+                  {topTicket ? (
+                    <>
+                      <FunMatchLink match={topTicket.match} />
+                      {topTicket.currency !== 'CNY' ? (
+                        <p className="mt-2 text-[11px] leading-5 text-muted">
+                          原价 {formatMoney(topTicket.priceCents, topTicket.currency)}，折合人民币{' '}
+                          {formatMoney(topTicket.cnyCents, 'CNY')}
+                        </p>
+                      ) : null}
+                      {fun.unconvertedTicketCount > 0 ? (
+                        <p className="mt-1 text-[10px] leading-4 text-muted">
+                          另有 {fun.unconvertedTicketCount} 条票价的货币未内置汇率，未参与排序。
+                        </p>
+                      ) : null}
+                    </>
+                  ) : (
+                    <p>填写票价后，会按参考汇率折算成人民币统一比较。</p>
+                  )}
+                </FunHighlightCard>
+
+                <FunHighlightCard
+                  testId="red-cards"
+                  tone="brick"
+                  icon={ShieldAlert}
+                  title="红牌统计"
+                  value={fun.redCards.total}
+                  unit="张"
+                  footer={`按比赛事件统计 · 黄牌共 ${fun.redCards.yellowTotal} 张，两黄变红也计入红牌。`}
+                >
+                  {fun.redCards.byPlayer.length > 0 ? (
+                    <ul className="space-y-1.5">
+                      {fun.redCards.byPlayer.slice(0, 3).map((item, index) => (
+                        <li key={item.player} className="flex items-center justify-between gap-3">
+                          <span className="min-w-0 truncate">
+                            <span className="mr-1.5 text-[10px] text-muted">{index + 1}.</span>
+                            {item.player}
+                          </span>
+                          <span className="shrink-0 font-medium text-ink-soft">{item.count} 张</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : fun.redCards.total > 0 ? (
+                    <p>已记录红牌，但还没有填写球员。</p>
+                  ) : (
+                    <p>还没有记录红牌。</p>
+                  )}
+                </FunHighlightCard>
+
+                <FunHighlightCard
+                  testId="longest-win-streak"
+                  tone="plum"
+                  icon={Flame}
+                  title="最长连胜"
+                  value={fun.longestWinStreak.length > 0 ? fun.longestWinStreak.length : '—'}
+                  unit={fun.longestWinStreak.length > 0 ? '连胜' : undefined}
+                  footer="以我支持的球队为视角；未计入胜平负的比赛不打断连胜。"
+                >
+                  {fun.longestWinStreak.length > 0 &&
+                  fun.longestWinStreak.start &&
+                  fun.longestWinStreak.end ? (
+                    <p>
+                      {formatDateShort(fun.longestWinStreak.start)} —{' '}
+                      {formatDateShort(fun.longestWinStreak.end)}
+                    </p>
+                  ) : (
+                    <p>还没有可计入的胜场。</p>
+                  )}
+                </FunHighlightCard>
+
+                <FunHighlightCard
+                  testId="most-photographed-match"
+                  tone="blue"
+                  icon={Camera}
+                  title="最出片的一战"
+                  value={fun.mostPhotos ? fun.mostPhotos.count : '—'}
+                  unit={fun.mostPhotos ? '张' : undefined}
+                  footer="上传照片最多的一场比赛。"
+                >
+                  {fun.mostPhotos ? (
+                    <FunMatchLink match={fun.mostPhotos.match} />
+                  ) : (
+                    <p>还没有上传比赛照片。</p>
+                  )}
+                </FunHighlightCard>
+              </div>
+            </div>
+
             <div className="mb-5 grid grid-cols-1 gap-5 lg:grid-cols-2">
               <ChartCard
                 title="年度场次"

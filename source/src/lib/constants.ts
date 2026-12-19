@@ -81,3 +81,22 @@ export const PHOTO_JPEG_QUALITY = 0.86;
 export const CREST_MAX_INPUT_BYTES = 10 * 1024 * 1024;
 export const CREST_MAX_DIMENSION = 512;
 export const CREST_WEBP_QUALITY = 0.92;
+
+/**
+ * 趣味统计用的人民币参考汇率：1 单位外币折合多少人民币。
+ * 采用中国外汇交易中心 2026-12-18 公布的人民币汇率中间价，仅用于本地趣味比较。
+ * 来源：https://www.chinamoney.com.cn/chinese/bkccpr/
+ */
+export const CNY_PER_CURRENCY: Record<string, number> = {
+  CNY: 1,
+  HKD: 0.85591,
+  USD: 6.706,
+  EUR: 7.1905,
+  GBP: 8.5711,
+  JPY: 0.041495,
+  KRW: 0.0050068,
+  SGD: 5.1517,
+  AUD: 4.3204,
+};
+
+export const TICKET_CNY_RATES_DATE = '2026-12-18';

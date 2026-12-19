@@ -199,13 +199,13 @@ export function EventEditor({
               </label>
               <label className="block">
                 <span className="field-label">
-                  描述 <span className="font-normal text-muted">可选</span>
+                  球员 <span className="font-normal text-muted">可选</span>
                 </span>
                 <input
                   className="field-input"
                   type="text"
                   maxLength={300}
-                  placeholder="例如：禁区内抽射；黄牌原因；谁换下谁…"
+                  placeholder="例如：李明"
                   value={event.description}
                   onChange={(e) => updateEvent(event.id, { description: e.target.value })}
                 />

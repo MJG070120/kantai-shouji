@@ -56,6 +56,7 @@ export interface MatchEvent {
   stoppage?: number;
   /** 点球大战中的第几脚。 */
   order?: number;
+  /** 球员姓名。字段名沿用 description 以兼容旧数据与 JSON 备份。 */
   description: string;
 }
 
